@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 set(ESP_RAINMAKER "common_files/esp-rainmaker")
 set(ESP_SKAINET "common_files/esp-skainet/components")
@@ -15,7 +16,6 @@ set(COMPONENT_DIRS
      "${ESP_SKAINET}/sr_ringbuf"
 )
 
-include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(baby_monitor)
 
 idf_build_set_property(COMPILE_OPTIONS "-fdiagnostics-color=always" APPEND)
