@@ -45,6 +45,7 @@ idf_component_register(
     "${EDGE_IMPULSE_DIR}"
     "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/include"
     "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/src/common"
+    "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/tests/include"
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE EI_CLASSIFIER_TFLITE_ENABLE_ESP_NN=1)
