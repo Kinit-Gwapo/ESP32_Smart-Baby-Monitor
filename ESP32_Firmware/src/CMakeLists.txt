@@ -22,5 +22,4 @@ message(STATUS "Edge-Impulse: ${ei_count} source files found")
 idf_component_register(
     SRCS
         ${app_sources}
-        ${ei_sources}
 )
