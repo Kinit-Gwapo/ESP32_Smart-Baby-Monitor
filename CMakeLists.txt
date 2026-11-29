@@ -1,14 +1,24 @@
-cmake_minimum_required(VERSION 3.13.1)
+cmake_minimum_required(VERSION 3.16)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(baby_monitor)
 
-if(NOT TARGET app)
-     message(FATAL_ERROR "Please create a target named 'app' (ex: add_executable(app)) before adding this file")
-endif()
+set(ESP_RAINMAKER "common_files/esp-rainmaker")
+set(ESP_SKAINET "common_files/esp-skainet/components")
 
-include(edge-impulse-sdk/cmake/utils.cmake)
-add_subdirectory(edge-impulse-sdk/cmake/zephyr)
+set(COMPONENT_DIRS
+     "${ESP_RAINMAKER}/components/esp-insights/components"
+     "${ESP_RAINMAKER}/components"
+     "${ESP_RAINMAKER}/examples/common"
 
-RECURSIVE_FIND_FILE_APPEND(MODEL_SOURCE "tflite-model" "*.cpp")
-target_include_directories(app PRIVATE .)
+     "${ESP_SKAINET}/hardware_driver"
+     "${ESP_SKAINET}/sr_ringbuf"
+)
 
-# add all sources to the project
-target_sources(app PRIVATE ${MODEL_SOURCE})
+idf_build_set_property(COMPILE_OPTIONS "-fdiagnostics-color=always" APPEND)
+idf_build_set_property(COMPILE_OPTIONS "-Wno-unused-variable" APPEND)
+idf_build_set_property(COMPILE_OPTIONS "-Wno-maybe-uninitialized" APPEND)
+idf_build_set_property(COMPILE_OPTIONS "-Wno-error=format=" APPEND)
+idf_build_set_property(COMPILE_OPTIONS "-Wno-unused-but-set-parameter" APPEND)
+idf_build_set_property(COMPILE_OPTIONS "-Wno-error=nonnull-compare" APPEND)
+idf_build_set_property(COMPILE_OPTIONS "-Wno-error=stringop-truncation" APPEND)
+idf_build_set_property(COMPILE_OPTIONS "-DEI_PORTING_ESPRESSIF=1" APPEND)
