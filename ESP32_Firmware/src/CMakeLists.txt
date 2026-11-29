@@ -48,4 +48,19 @@ idf_component_register(
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE EI_CLASSIFIER_TFLITE_ENABLE_ESP_NN=1)
-target_compile_options(${COMPONENT_LIB} PRIVATE -O3)
+target_compile_options(${COMPONENT_LIB} PRIVATE
+    -O3
+    -Wno-error=missing-field-initializers
+    -Wno-missing-field-initializers
+    -Wno-unused-variable
+    -Wno-unused-function
+    -Wno-maybe-uninitialized
+    -Wno-error=format=
+    -Wno-unused-but-set-parameter
+    -Wno-error=nonnull-compare
+    -Wno-error=stringop-truncation
+    -Wno-stringop-truncation
+    -Wno-error=uninitialized
+    -Wno-deprecated-declarations
+    -fno-if-conversion
+)
