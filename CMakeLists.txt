@@ -10,6 +10,9 @@ set(COMPONENT_DIRS
      "${ESP_RAINMAKER}/components"
      "${ESP_RAINMAKER}/examples/common"
 
+     "${ESP_SKAINET}/espressif__esp-dsp"
+     "${ESP_SKAINET}/espressif__esp-sr"
+     "${ESP_SKAINET}/espressif__esp-codec_dev"
      "${ESP_SKAINET}/hardware_driver"
      "${ESP_SKAINET}/sr_ringbuf"
 )
