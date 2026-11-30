@@ -22,9 +22,16 @@ FILE(GLOB_RECURSE ei_sources CMAKE_CONFIGURE_DEPENDS
     "${EDGE_IMPULSE_DIR}/*.s"
     "${EDGE_IMPULSE_DIR}/*.S"
 )
-list(FILTER ei_sources EXCLUDE REGEX "/CMSIS/")
-list(FILTER ei_sources EXCLUDE REGEX "/tensorflow/lite/kernels/internal/tensor_utils.cc")
-list(FILTER ei_sources EXCLUDE REGEX "/tensorflow/lite/kernels/custom/tree_ensemble_classifier.cc")
+
+foreach(skip IN ITEMS
+    "/CMSIS/"
+    "/tensorflow/lite/kernels/internal/tensor_utils.cc"
+    "/tensorflow/lite/kernels/custom/tree_ensemble_classifier.cc"
+    "/ESP-NN/test_app/"
+    "/ESP-NN/tests/"
+    "/ESP-NN/src/common/esp_nn_multiply_by_quantized_mult_esp32s3.S")
+    list(FILTER ei_sources EXCLUDE REGEX "${skip}")
+endforeach()
 list(REMOVE_DUPLICATES ei_sources)
 list(LENGTH ei_sources ei_count)
 message(STATUS "Edge-Impulse: ${ei_count} source files found")
@@ -38,14 +45,17 @@ idf_component_register(
         ${app_sources}
         ${ei_sources}
         ${tflite_sources}
-    INCLUDE_DIRS
-    "."
-    "${COMMON_DIR}"
 
-    "${EDGE_IMPULSE_DIR}"
-    "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/include"
-    "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/src/common"
-    "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/tests/include"
+    INCLUDE_DIRS
+        "."
+        "${COMMON_DIR}"
+        "${EDGE_IMPULSE_DIR}"
+        "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/include"
+        "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/src/common"
+        "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/tests/include"
+
+    REQUIRES
+        esp_hal_lcd
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE EI_CLASSIFIER_TFLITE_ENABLE_ESP_NN=1)
