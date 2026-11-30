@@ -2,60 +2,36 @@
 
 examples/chinese_tts:
   enable:
-    - if: IDF_TARGET in ["esp32s3", "esp32p4"]
+    - if: IDF_TARGET in ["esp32", "esp32s3"]
       temporary: false
-      reason: CI supports ESP32-S3 and ESP32-P4
+      reason: the other targets are not tested yet
 
 examples/cn_speech_commands_recognition:
   enable:
-    - if: IDF_TARGET in ["esp32s3", "esp32p4"]
+    - if: IDF_TARGET in ["esp32", "esp32s3"]
       temporary: false
-      reason: CI supports ESP32-S3 and ESP32-P4
+      reason: the other targets are not tested yet
 
 examples/en_speech_commands_recognition:
   enable:
-    - if: IDF_TARGET in ["esp32s3", "esp32p4"]
+    - if: IDF_TARGET == "esp32s3"
       temporary: false
-      reason: CI supports ESP32-S3 and ESP32-P4
+      reason: the other targets are not tested yet
 
-examples/player:
+examples/usb_mic_recorder:
   enable:
-    - if: IDF_TARGET in ["esp32s3", "esp32p4"]
+    - if: IDF_TARGET == "esp32s3"
       temporary: false
-      reason: CI supports ESP32-S3 and ESP32-P4
+      reason: the other targets are not tested yet
 
 examples/voice_communication:
   enable:
-    - if: IDF_TARGET in ["esp32s3", "esp32p4"]
+    - if: IDF_TARGET == "esp32s3"
       temporary: false
-      reason: CI supports ESP32-S3 and ESP32-P4
+      reason: the other targets are not tested yet
 
-examples/voice_activity_detection:
+examples/wake_word_detection:
   enable:
-    - if: IDF_TARGET in ["esp32s3", "esp32p4"]
+    - if: IDF_TARGET in ["esp32", "esp32s3"]
       temporary: false
-      reason: CI supports ESP32-S3 and ESP32-P4
-
-examples/wake_word_detection/afe:
-  enable:
-    - if: IDF_TARGET in ["esp32s3", "esp32p4"]
-      temporary: false
-      reason: CI supports ESP32-S3 and ESP32-P4
-
-examples/wake_word_detection/wakenet:
-  enable:
-    - if: IDF_TARGET in ["esp32s3", "esp32p4"]
-      temporary: false
-      reason: CI supports ESP32-S3 and ESP32-P4
-
-examples/direction_of_arrival:
-  enable:
-    - if: IDF_TARGET in ["esp32s3", "esp32p4"]
-      temporary: false
-      reason: CI supports ESP32-S3 and ESP32-P4
-
-examples/deep_noise_suppression:
-  enable:
-    - if: IDF_TARGET in ["esp32s3", "esp32p4"]
-      temporary: false
-      reason: CI supports ESP32-S3 and ESP32-P4
+      reason: the other targets are not tested yet

@@ -7,7 +7,8 @@
 
 #include <sdkconfig.h>
 #include <esp_log.h>
-
+#include <esp_err.h>
+#include <stdbool.h>
 static const char *TAG = "esp_rmaker_mqtt_budget";
 
 #ifdef CONFIG_ESP_RMAKER_MQTT_ENABLE_BUDGETING
@@ -146,7 +147,7 @@ esp_err_t esp_rmaker_mqtt_budgeting_init(void)
      * to be invoked since it is called from MQTT init. Else, MQTT itself is going to fail.
      */
     ESP_LOGW(TAG, "MQTT Budgeting is not enabled.");
-    return ESP_FAIL;
+    return ESP_OK;
 }
 
 esp_err_t esp_rmaker_mqtt_budgeting_deinit(void)

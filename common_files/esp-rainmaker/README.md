@@ -1,10 +1,14 @@
-# ESP RainMaker (Beta)
+# ESP RainMaker
 
-> Note: We have recently made some changes to the APIs. Please refer [this file](CHANGES.md) for details.
+> This branch will not support esp-idf v4.x releases anymore as they have reached their end of life. Please check out `idf_4_x_compat` branch if your project requires it.
+
+> Note: For major changes, please refer [this file](CHANGES.md).
 
 ## Introduction
 
-ESP RainMaker is an end-to-end solution offered by Espressif to enable remote control and monitoring for ESP32-S2 and ESP32 based products without any configuration required in the Cloud. The primary components of this solution are:
+ESP RainMaker is an end-to-end solution offered by Espressif to enable remote control and monitoring for products based on ESP32 series of SoCs (e.g., ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2, ESP32-C5 (preview), etc.) without any configuration required in the Cloud. <br>
+
+The primary components of this solution are:
 
 - Claiming Service (to get the Cloud connectivity credentials)
 - RainMaker Agent (i.e. this repo, to develop the firmware)
@@ -34,7 +38,7 @@ Each example has its own README with additional information about using the exam
 
 ## Supported ESP-IDF versions
 
-ESP RainMaker can work with ESP IDF 4.0 and above.
+ESP RainMaker can work with ESP IDF 4.1 and above.
 
 ## Phone Apps
 
@@ -48,12 +52,14 @@ ESP RainMaker can work with ESP IDF 4.0 and above.
 - [Apple App Store](https://apps.apple.com/app/esp-rainmaker/id1497491540)
 - [Source Code](https://github.com/espressif/esp-rainmaker-ios)
 
-### API Documentation Build Status
-
-[![Documentation Status](https://readthedocs.com/projects/espressif-esp-rainmaker/badge/?version=latest)](https://docs.espressif.com/projects/esp-rainmaker/en/latest/)
-
 ## Discussions
 
 [ESP32 Forum](https://www.esp32.com/viewforum.php?f=41)
 
 [![Gitter Chat](https://badges.gitter.im/esp-rainmaker/community.svg)](https://gitter.im/esp-rainmaker/community?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge)
+
+---
+
+<a href="https://espressif.github.io/esp-launchpad/?solution=rainmaker">
+    <img alt="Try it with ESP Launchpad" src="https://espressif.github.io/esp-launchpad/assets/try_with_launchpad.png" width="250" height="70">
+</a>

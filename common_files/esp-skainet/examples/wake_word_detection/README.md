@@ -1,16 +1,46 @@
 # Wake Word Detection
 
-## `wake_word_detection/wakenet`
-
-| Supported Targets | ESP32    | ESP32-S2 | ESP32-S3 | ESP32-P4 | ESP32-C3 | ESP32-C5 | ESP32-C6 | 
-| ----------------- | -------- | -------- | -------- | -------- | -------- | -------- | -------- |
-
-This example shows how to use the Wakenet interface directly. If you are using a single microphone and only need to use WakeNet, and you want to reduce memory and CPU resource consumption, this example is recommended.
 
 
-## `wake_word_detection/afe`
+(See the [README.md](../README.md) file in the upper level 'examples' directory for more information about examples.)
 
-| Supported Targets | ESP32    | ESP32-S3 | ESP32-P4 | 
-| ----------------- | -------- | -------- | -------- |
+This example is used to test performance of wakenet.(the word word engine of Espressif).
 
-This example shows how to use WakeNet through the AFE interface. If you are using a dual-microphone or require more speech enhancement algorithms, this example is recommended.
+
+## How to use this example
+
+### Configure, Build and Flash
+
+
+##### set-target 
+
+```
+idf.py set-target esp32s3
+```
+
+##### configure
+
+Select the default sdkconfig according to the development board module
+
+```
+cp sdkconfig.defaults.esp32s3 sdkconfig
+```
+
+Select the different wake word
+```
+idf.py menuconfig
+ESP Speech Recognition -> Wake word engine    // select the version of wakenet
+ESP Speech Recognition -> Wake word name      // select the wake word
+```
+
+##### build&flash
+
+Build the project and flash it to the board, then run the monitor tool to view the output via serial port:
+
+```
+idf.py -b 2000000 flash monitor 
+```
+
+(To exit the serial monitor, type ``Ctrl-]``.)
+
+

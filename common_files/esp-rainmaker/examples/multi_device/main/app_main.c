@@ -19,7 +19,7 @@
 #include <esp_rmaker_schedule.h>
 #include <esp_rmaker_scenes.h>
 
-#include <app_wifi.h>
+#include <app_network.h>
 #include <app_insights.h>
 
 #include "app_priv.h"
@@ -56,7 +56,7 @@ static esp_err_t write_cb(const esp_rmaker_device_t *device, const esp_rmaker_pa
         /* Silently ignoring invalid params */
         return ESP_OK;
     }
-    esp_rmaker_param_update_and_report(param, val);
+    esp_rmaker_param_update(param, val);
     return ESP_OK;
 }
 
@@ -78,13 +78,14 @@ void app_main()
 
     /* Initialize Wi-Fi. Note that, this should be called before esp_rmaker_node_init()
      */
-    app_wifi_init();
+    app_network_init();
     
     /* Initialize the ESP RainMaker Agent.
-     * Note that this should be called after app_wifi_init() but before app_wifi_start()
+     * Note that this should be called after app_network_init() but before app_network_start()
      * */
     esp_rmaker_config_t rainmaker_cfg = {
         .enable_time_sync = false,
+        .local_only = !app_network_provides_network(),
     };
     esp_rmaker_node_t *node = esp_rmaker_node_init(&rainmaker_cfg, "ESP RainMaker Multi Device", "Multi Device");
     if (!node) {
@@ -147,7 +148,7 @@ void app_main()
      * else, it will start Wi-Fi provisioning. The function will return
      * after a connection has been successfully established
      */
-    err = app_wifi_start(POP_TYPE_RANDOM);
+    err = app_network_start(POP_TYPE_RANDOM);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Could not start Wifi. Aborting!!!");
         vTaskDelay(5000/portTICK_PERIOD_MS);

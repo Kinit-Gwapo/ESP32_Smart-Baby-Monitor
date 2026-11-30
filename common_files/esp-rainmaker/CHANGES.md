@@ -1,5 +1,150 @@
 # Changes
 
+## 19-Nov-2026: BLE Local Control After Provisioning
+
+- BLE local control was available only during provisioning. `rmaker_app_network` now has
+  `CONFIG_APP_NETWORK_BLE_MODE`, which can keep the BLE session up after provisioning, or run a node
+  on the BLE session alone with no network stack. Such a node sets the new `local_only` flag in
+  `esp_rmaker_config_t`. Check the esp_rainmaker component's
+  [CHANGELOG v2.3.0](components/esp_rainmaker/CHANGELOG.md#230) for details.
+
+## 19-Nov-2026: Local Control Defers Only When Necessary
+
+- Local control waited for provisioning to end before it started, on every transport. On a board
+  with Ethernet and Wi-Fi, this delayed challenge-response over Ethernet by up to 30 minutes. It
+  now waits only when the network under provisioning has connected, or when SoftAP provisioning
+  holds the HTTP server.
+  Check the esp_rainmaker component's
+  [CHANGELOG v2.2.1](components/esp_rainmaker/CHANGELOG.md#221) for details.
+
+## 17-Nov-2026: camera examples on esp_hosted 3.1.0
+
+- The camera examples take esp_hosted 3.1.0 from the component manager. The split camera
+  needs ESP-IDF v5.5.5 or later on v5.5, v6.0.3 or later on v6.0, or v6.1 and later.
+- esp_hosted 3.x renamed its Kconfig options. Regenerate a saved `sdkconfig`, and move a
+  custom board overlay to the 3.x names used by the example overlays.
+
+## 05-Nov-2026: json_parser 2.0.0 and json_generator 2.1.0
+
+**IMPORTANT BEHAVIORAL CHANGES**: The build does not fail on these changes. Check the application
+code before you update to esp_rainmaker 2.0.0:
+
+- String param values, scene names and schedule names now arrive decoded. Remove hand-written
+  unescaping, or the values change.
+- `json_generator` now escapes strings. Remove hand-written escaping before `json_gen_*` calls,
+  or the values get extra backslashes.
+- Boolean params accept only `true` and `false`. A set-params request with `1` or `0` is rejected.
+
+Details:
+
+- esp_rainmaker 2.0.0 requires `json_parser` 2.0.0 and `json_generator` 2.1.0. The parser returns
+  strings decoded and the generator escapes them on output, so string param values, scene and
+  schedule names reach the application decoded, and hand-written escaping or unescaping in
+  application code must go (the `zigbee_gateway` example drops `remove_escape_char()`). A build
+  can hold only one version of each library, so application code that uses them directly must
+  move to 2.x together with esp_rainmaker: `json_gen_str_end()` returns a negative error instead
+  of a length on failure, `json_parse_start()` needs the exact text length with no NUL inside it,
+  and `*_get_bool()` accepts only `true`/`false`. The camera examples bump json_parser to `~2.0.0`.
+  The `homekit_switch` example needs an esp-homekit-sdk checkout that includes commit `57ec5e26`.
+- The matter examples stay on esp_rainmaker 1.17.1, because esp_matter 1.5.1 needs
+  `json_generator` 1.x.
+- Check the esp_rainmaker component's
+  [CHANGELOG v2.0.0](components/esp_rainmaker/CHANGELOG.md#200) for the NVS compatibility
+  details and the other fixes.
+
+## 05-Nov-2026: On-Network Challenge-Response Fixes
+
+- The on-network challenge-response service failed to build when protocomm Security 0 or 1 was
+  disabled. It now builds, and it returns `ESP_ERR_NOT_SUPPORTED` at start for a disabled
+  security version. The mDNS / Thread SRP TXT records now advertise `pop_required=true` for Sec2.
+  Check the esp_rainmaker component's
+  [CHANGELOG v1.17.1](components/esp_rainmaker/CHANGELOG.md#1171) for details.
+
+## 09-Sep-2026: MQTT Subscription Retry
+
+- A subscription the MQTT broker rejected (for example under subscribe throttling) was treated as
+  successful and never retried until the next reconnect. `rmaker_common` 1.9.0 now retries such
+  subscriptions with backoff, and the OTA module repeats its otafetch once the otaurl subscription
+  is confirmed. Check the esp_rainmaker component's
+  [CHANGELOG v1.17.0](components/esp_rainmaker/CHANGELOG.md#1170) for details.
+
+## 09-Sep-2026: OTA Reboot Window Fix
+
+- A new OTA request arriving in the 10 s window between a successful OTA and the reboot could
+  overwrite the freshly written partition. The OTA now stays in progress until the device
+  reboots. Check the esp_rainmaker component's
+  [CHANGELOG v1.16.1](components/esp_rainmaker/CHANGELOG.md#1161) for details.
+
+## 29-Jun-2026: ESP-IDF v6.0 Support
+
+- Add ESP-IDF v6.0 (mbedtls v4.0) compatibility: PSA crypto migration for node auth and
+  claiming, `WIFI_IF_STA` rename, and claiming Kconfig selects for X509 create/CSR-write.
+  All guarded by IDF version so older IDFs are unaffected. Check the esp_rainmaker
+  component's [CHANGELOG v1.16.0](components/esp_rainmaker/CHANGELOG.md#1160) for details.
+
+## 02-Jun-2026: MQTT OTA Reliability Improvements
+
+- MQTT OTA gains resume-across-reboots, fast-abort on disconnect, a per-block timeout
+  knob, and tuned block-size/count defaults. ESP32-C2 examples now default to MQTT OTA.
+  Check the esp_rainmaker component's
+  [CHANGELOG v1.15.0](components/esp_rainmaker/CHANGELOG.md#1150) for details.
+
+## 16-Apr-2026: Security Version 2 Support
+
+- Add protocomm security version 2 (SRP6a) support for provisioning and local control.
+  Sec2 is now the default. Check the esp_rainmaker component's
+  [CHANGELOG v1.14.0](components/esp_rainmaker/CHANGELOG.md#1140) for details.
+
+## Default Claiming Type and User-Node Mapping Changes (Behavioral Changes)
+
+**IMPORTANT BEHAVIORAL CHANGES**: Two significant default behavior changes have been made in ESP RainMaker:
+
+1. **Assisted Claiming is now the default for all supported platforms**: Assisted claiming (via phone apps) is now enabled by default for all platforms that support it (requires Bluetooth enabled and not ESP32S2). Previously, it was only the default for ESP32, with self claiming being the default for other platforms. This change provides a more consistent user experience across platforms and enables admin role support.
+
+   **To revert to self claiming**: Set `CONFIG_ESP_RMAKER_SELF_CLAIM=y` in menuconfig (`idf.py menuconfig -> ESP RainMaker Config -> Claiming Type -> Use Self Claiming`).
+
+2. **Challenge Response based user-node mapping is now enabled by default**: Challenge response mechanism during provisioning is now enabled by default for improved security and reliability. This replaces the traditional user-node mapping flow and ensures that node mapping happens before Wi-Fi credentials are sent. Traditional user-node mapping provisioning is automatically disabled when this is enabled.
+
+   **To disable challenge response**: Set `CONFIG_ESP_RMAKER_ENABLE_CHALLENGE_RESPONSE=n` in menuconfig (`idf.py menuconfig -> ESP RainMaker Config -> Enable Challenge Response during provisioning`). Note that challenge response requires the node to be claimed before it can be used.
+
+   For more details, check the esp_rainmaker component's [CHANGELOG](components/esp_rainmaker/CHANGELOG.md).
+
+## 3-Mar-2026: De-couple work queue execution from MQTT connection
+
+ - De-couple work queue execution from MQTT connection. With this change, tasks added in work queue
+   using `esp_rmaker_work_queue_add_task()` can execute as soon as the network connects. It won't be
+   blocked for the MQTT connection and subsequent node config reporting. This is a behavioural change,
+   so ensure that your usage of `esp_rmaker_work_queue_add_task()` does not get affected. The internal
+   users of this API (OTA fetch, schedule execution and user-node mapping) have already been fixed to
+   account for this change. Please refer esp_rainmaker component's
+   [CHANGELOG v1.11.0](components/esp_rainmaker/CHANGELOG.md#1110) for more details.
+
+## 24-Jun-2025: OTA Reliability Improvements
+
+ - Check details in esp_rainmaker component's [CHANGELOG](components/esp_rainmaker/CHANGELOG.md).
+ - Subsequent major changes in component will be maintained under component CHANGELOG.
+
+## 27-Sep-2024: Modified esp-rainmaker examples to use partitions_4mb_optimised.csv
+ - RainMaker examples now use `partitions_4mb_optimised.csv` by default instead of `partitions.csv` and it is recommended to use the same in any new RainMaker projects.
+ - The fctry partition address is different for this partition table. So, if the host claiming is used, please pass the new address using:
+ ```bash
+esp-rainmaker-cli claim $ESPPORT --address 0x3fa000
+ ```
+
+## 7-Aug-2024: Enabled ESP-Insights command response feature
+ - With ESP-Insights updated to the newer component, the command response feature from rainmaker can be used.
+ - To use the same, in addition to enabling esp-insights, please set below option from menuconfig:
+ ```bash
+CONFIG_ESP_INSIGHTS_CMD_RESP_ENABLED=y
+ ```
+ - More info on this can be found [here](https://github.com/espressif/esp-insights/blob/main/FEATURES.md#command-response).
+
+## 18-Jul-2024: Use network_provsioning for ESP-IDF v5.1 or later to support RainMaker over Thread
+- The network_provisioning component can be used for provisioning both Wi-Fi or Thread devices. It also stays backward capabitable with wifi_provisioning component.
+
+## 27-Feb-2024: Add support for closing provisioning window after PoP mismatch
+ - For ESP IDF v5.1.3 and later, provisioning will be stopped if there are 5 attempts to establish secure session with wrong PoP. This count can be set to any value between 0 and 20. 0 means that provisioning will not be stopped (which will be same as the earlier behaviour before this change).
+
 ## 21-Nov-2022 (esp_rmaker_mqtt: Add MQTT budgeting to control the number of messages sent)
 
 - Due to some poor, non-optimised coding or bugs, it is possible that the node keeps bombarding the MQTT

@@ -29,7 +29,7 @@ int app_main()
     return 0;
 #endif
 
-    ESP_ERROR_CHECK(esp_board_init());
+    ESP_ERROR_CHECK(esp_board_init(AUDIO_HAL_16K_SAMPLES, 1, 16));
 #ifdef SDCARD_OUTPUT_ENABLE
     ESP_ERROR_CHECK(esp_sdcard_init("/sdcard", 10));
     FILE* fp=fopen("/sdcard/URAT.pcm", "w+");
@@ -52,7 +52,7 @@ int app_main()
     } else {
         printf("voice_data paration size:%d\n", part->size);
     }
-    const void* voicedata;
+    void* voicedata;
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
     esp_partition_mmap_handle_t mmap;
     esp_err_t err=esp_partition_mmap(part, 0, part->size, ESP_PARTITION_MMAP_DATA, &voicedata, &mmap);

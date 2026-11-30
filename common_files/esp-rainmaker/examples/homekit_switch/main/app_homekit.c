@@ -1,5 +1,5 @@
 /* HomeKit Switch control
-   
+
    This example code is in the Public Domain (or CC0 licensed, at your option.)
 
    Unless required by applicable law or agreed to in writing, this
@@ -27,6 +27,16 @@ static const char *TAG = "app_homekit";
 
 static hap_char_t *on_char;
 
+#ifdef CONFIG_EXAMPLE_USE_HARDCODED_SETUP_CODE
+static esp_err_t qrcode_display(const char *text)
+{
+#define MAX_QRCODE_VERSION 5
+    esp_qrcode_config_t cfg = ESP_QRCODE_CONFIG_DEFAULT();
+    cfg.max_qrcode_version = MAX_QRCODE_VERSION;
+    return esp_qrcode_generate(&cfg, text);
+}
+#endif
+
 static void app_homekit_show_qr(void)
 {
 #ifdef CONFIG_EXAMPLE_USE_HARDCODED_SETUP_CODE
@@ -34,10 +44,10 @@ static void app_homekit_show_qr(void)
     char *setup_payload =  esp_hap_get_setup_payload(CONFIG_EXAMPLE_SETUP_CODE,
             CONFIG_EXAMPLE_SETUP_ID, false, HAP_CID_SWITCH);
     if (setup_payload) {
-        ESP_LOGI(TAG, "-----QR Code for HomeKit-----");
-        ESP_LOGI(TAG, "Scan this QR code from the Home app on iOS");
+        printf("-----QR Code for HomeKit-----\n");
+        printf("Scan this QR code from the Home app on iOS\n");
         qrcode_display(setup_payload);
-        ESP_LOGI(TAG, "If QR code is not visible, copy paste the below URL in a browser.\n%s?data=%s",
+        printf("If QR code is not visible, copy paste the below URL in a browser.\n%s?data=%s\n",
                 QRCODE_BASE_URL, setup_payload);
         free(setup_payload);
     }

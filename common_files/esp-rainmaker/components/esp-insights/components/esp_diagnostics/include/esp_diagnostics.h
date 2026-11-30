@@ -1,21 +1,14 @@
-// Copyright 2021 Espressif Systems (Shanghai) PTE LTD
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+/*
+ * SPDX-FileCopyrightText: 2021-2022 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
 #pragma once
 
 #include <inttypes.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <esp_err.h>
 #include <esp_log.h>
 
@@ -111,6 +104,8 @@ typedef enum {
     ESP_DIAG_DATA_TYPE_STR,      /*!< Data type string */
     ESP_DIAG_DATA_TYPE_IPv4,     /*!< Data type IPv4 address */
     ESP_DIAG_DATA_TYPE_MAC,      /*!< Data type MAC address */
+    ESP_DIAG_DATA_TYPE_NULL,     /*!< No type */
+    ESP_DIAG_DATA_TYPE_MAX,      /*!< Max type */
 } esp_diag_data_type_t;
 
 /**
@@ -131,13 +126,15 @@ typedef struct {
 /**
  * @brief Device information structure
  */
+#define DIAG_HEX_SHA_SIZE   16                                  /* Length of ELF SHA as HEX string*/
+#define DIAG_SHA_SIZE       (DIAG_HEX_SHA_SIZE / 2)             /* Length of ELF SHA as raw bytes*/
 typedef struct {
     uint32_t chip_model;                                      /*!< Chip model */
     uint32_t chip_rev;                                        /*!< Chip revision */
     uint32_t reset_reason;                                    /*!< Reset reason */
     char app_version[32];                                     /*!< Application version */
     char project_name[32];                                    /*!< Project name */
-    char app_elf_sha256[CONFIG_APP_RETRIEVE_LEN_ELF_SHA + 1]; /*!< SHA256 of application elf */
+    char app_elf_sha256[DIAG_HEX_SHA_SIZE + 1]; /*!< SHA256 of application elf */
 } esp_diag_device_info_t;
 
 /**
@@ -167,7 +164,10 @@ typedef struct {
 typedef struct {
     uint16_t type;       /*!< Metrics or Variable */
     uint16_t data_type;  /*!< Data type */
-    char key[16];        /*!< Key */
+#ifndef CONFIG_ESP_INSIGHTS_META_VERSION_10
+    char tag[16];           /*!< TAG */
+#endif
+    char key[16];           /*!< Key */
     uint64_t ts;         /*!< Timestamp */
     union {
         bool b;          /*!< Value for boolean data type */
@@ -185,6 +185,9 @@ typedef struct {
 typedef struct {
     uint16_t type;       /*!< Metrics or Variable */
     uint16_t data_type;  /*!< Data type */
+#ifndef CONFIG_ESP_INSIGHTS_META_VERSION_10
+    char tag[16];        /*!< TAG */
+#endif
     char key[16];        /*!< Key */
     uint64_t ts;         /*!< Timestamp */
     union {
@@ -238,7 +241,7 @@ esp_err_t esp_diag_log_event(const char *tag, const char *format, ...) __attribu
  */
 #define ESP_DIAG_EVENT(tag, format, ...) \
 { \
-    esp_diag_log_event(tag, "EV (%"PRIu32") %s: " format, esp_log_timestamp(), tag, ##__VA_ARGS__); \
+    esp_diag_log_event(tag, "EV (%" PRIu32 ") %s: " format, esp_log_timestamp(), tag, ##__VA_ARGS__); \
     ESP_LOGI(tag, format, ##__VA_ARGS__); \
 }
 
@@ -290,6 +293,46 @@ void esp_diag_task_snapshot_dump(void);
  * @return crc
  */
 uint32_t esp_diag_meta_crc_get(void);
+
+/**
+ * @brief Get CRC of diagnostics data structures' size
+ *
+ * @return crc
+ */
+uint32_t esp_diag_data_size_get_crc(void);
+
+
+/**
+ * @brief Convenience API for ingesting log data into diagnostics when esp_log_writev() is externally wrapped.
+ *        This API should be called from __wrap_esp_log_writev(). \see CONFIG_DIAG_USE_EXTERNAL_LOG_WRAP.
+ *
+ * @param[in] level  Log level
+ * @param[in] tag    Tag of the log
+ * @param[in] format Format of the log
+ * @param[in] v      Variable argument list
+ *
+ * @note The Diagnostics component wraps the esp_log_write() and esp_log_writev() APIs using the `--wrap` GCC option
+ *       to collect logs. If another component intends to wrap the logging APIs, enable the configuration option
+ *       CONFIG_DIAG_USE_EXTERNAL_LOG_WRAP. This will prevent the Diagnostics component from wrapping the logging APIs.
+ *       To enable log diagnostics in such case, call the esp_diag_log_writev() and esp_diag_log_write() APIs within
+ *       their respective externally wrapped APIs.
+ *
+ * @note Avoid calling this API explicitly unless there is an use case as the one described above.
+ */
+void esp_diag_log_writev(esp_log_level_t level, const char *tag, const char *format, va_list v);
+
+/**
+ * @brief Convenience API for ingesting log data into diagnostics when esp_log_write() is externally wrapped.
+ *        This API should be called from __wrap_esp_log_write(). \see CONFIG_DIAG_USE_EXTERNAL_LOG_WRAP.
+ *
+ * @param[in] level  Log level
+ * @param[in] tag    Tag of the log
+ * @param[in] format Format of the log
+ * @param[in] v      variable argument list
+ *
+ * @note Please see notes from \see esp_diag_log_writev()
+ */
+void esp_diag_log_write(esp_log_level_t level, const char *tag, const char *format, va_list v);
 
 #ifdef __cplusplus
 }

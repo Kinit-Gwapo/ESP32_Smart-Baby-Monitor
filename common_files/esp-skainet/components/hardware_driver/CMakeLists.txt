@@ -14,38 +14,30 @@ if(CONFIG_ESP32_S3_BOX_BOARD)
     list(APPEND BSP_BOARD_SRC "./boards/esp32s3-box")
 endif()
 
-if(CONFIG_ESP32_S3_BOX_3_BOARD)
-    list(APPEND BSP_BOARD_SRC "./boards/esp32s3-box-3")
+if(CONFIG_ESP32_S3_BOX_LITE_BOARD)
+    list(APPEND BSP_BOARD_SRC "./boards/esp32s3-box-lite")
 endif()
+
 
 if(CONFIG_ESP32_S3_EYE_BOARD)
     list(APPEND BSP_BOARD_SRC "./boards/esp32s3-eye")
 endif()
 
-if(CONFIG_ESP32_P4_FUNCTION_EV_BOARD)
-    list(APPEND BSP_BOARD_SRC "./boards/esp32p4-function-ev")
-endif()
-
-if(CONFIG_ESP32_P4_FUNCTION_EV_BOARD_2MIC)
-    list(APPEND BSP_BOARD_SRC "./boards/esp32p4-function-ev-2mic")
-endif()
-
 idf_component_register(
     SRC_DIRS
         ./
+        "./led"
         ${BSP_BOARD_SRC}
     INCLUDE_DIRS
         "include"
+        "codec/include"
         "boards/include"
+        "./led/include"
     REQUIRES
         driver
-        esp_driver_gpio
-        esp_driver_i2s
-        esp_driver_i2c
-        esp_driver_sdmmc
         fatfs
         spiffs
-        )
+        esp_codec_dev)
 
 component_compile_options(-w)
 target_compile_options(${COMPONENT_LIB} PRIVATE "-Wno-format")

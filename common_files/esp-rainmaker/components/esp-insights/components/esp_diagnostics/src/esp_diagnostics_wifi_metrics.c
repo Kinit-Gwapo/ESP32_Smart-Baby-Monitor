@@ -1,22 +1,16 @@
-// Copyright 2021 Espressif Systems (Shanghai) PTE LTD
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+/*
+ * SPDX-FileCopyrightText: 2021-2022 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
 #include <string.h>
+#include <esp_idf_version.h>
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/timers.h>
 #include <esp_wifi.h>
+#include "sdkconfig.h"
 
 #include <esp_rmaker_work_queue.h>
 #include <esp_diagnostics_metrics.h>
@@ -24,13 +18,20 @@
 
 #define LOG_TAG            "wifi_metrics"
 #define METRICS_TAG        "wifi"
+#define METRICS_UNIT       "dB"
 #define KEY_RSSI           "rssi"
 #define KEY_MIN_RSSI       "min_rssi_ever"
 #define KEY_STATUS         "conn_status"
 
 #define PATH_WIFI_STATION  "Wi-Fi.Station"
 
+/* Use configurable polling interval with default fallback */
+#ifdef CONFIG_DIAG_WIFI_POLLING_INTERVAL
+#define DEFAULT_POLLING_INTERVAL CONFIG_DIAG_WIFI_POLLING_INTERVAL
+#else
 #define DEFAULT_POLLING_INTERVAL 30   /* 30 seconds */
+#endif
+
 /* start reporting minimum ever rssi when rssi reaches -50 dbm */
 #define WIFI_RSSI_THRESHOLD      -50
 
@@ -50,32 +51,39 @@ static void update_min_rssi(int32_t rssi)
 {
     if (rssi < s_priv_data.min_rssi) {
         s_priv_data.min_rssi = rssi;
+#ifndef CONFIG_ESP_INSIGHTS_META_VERSION_10
+        esp_diag_metrics_report_int(METRICS_TAG, KEY_MIN_RSSI, rssi);
+#else
         esp_diag_metrics_add_int(KEY_MIN_RSSI, rssi);
-        ESP_LOGI(LOG_TAG, "Wi-Fi RSSI crossed threshold %"PRIi32"", rssi);
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(4, 3, 0)
-        esp_wifi_set_rssi_threshold(rssi);
 #endif
+        ESP_LOGI(LOG_TAG, "Wi-Fi RSSI crossed threshold %" PRIi32, rssi);
+        esp_wifi_set_rssi_threshold(rssi);
     }
 }
 
 static void wifi_evt_handler(void *arg, esp_event_base_t evt_base, int32_t evt_id, void *evt_data)
 {
     switch (evt_id) {
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(4, 3, 0)
         case WIFI_EVENT_STA_BSS_RSSI_LOW:
         {
             wifi_event_bss_rssi_low_t *data = evt_data;
             update_min_rssi(data->rssi);
         }
         break;
-#endif /* ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(4, 3, 0)  */
         case WIFI_EVENT_STA_CONNECTED:
         {
             s_priv_data.wifi_connected = true;
             s_priv_data.status_sent = false;
+#ifndef CONFIG_ESP_INSIGHTS_META_VERSION_10
+            if (esp_diag_metrics_report_bool(METRICS_TAG, KEY_STATUS, 1) == ESP_OK) {
+                s_priv_data.status_sent = true;
+            }
+#else
             if (esp_diag_metrics_add_bool(KEY_STATUS, 1) == ESP_OK) {
                 s_priv_data.status_sent = true;
             }
+#endif
+
             break;
         }
         case WIFI_EVENT_STA_DISCONNECTED:
@@ -83,9 +91,15 @@ static void wifi_evt_handler(void *arg, esp_event_base_t evt_base, int32_t evt_i
             if (s_priv_data.wifi_connected) {
                 s_priv_data.wifi_connected = false;
                 s_priv_data.status_sent = false;
+#ifndef CONFIG_ESP_INSIGHTS_META_VERSION_10
+                if (esp_diag_metrics_report_bool(METRICS_TAG, KEY_STATUS, 0) == ESP_OK) {
+                    s_priv_data.status_sent = true;
+                }
+#else
                 if (esp_diag_metrics_add_bool(KEY_STATUS, 0) == ESP_OK) {
                     s_priv_data.status_sent = true;
                 }
+#endif
             }
             break;
         }
@@ -113,18 +127,31 @@ esp_err_t esp_diag_wifi_metrics_dump(void)
     int32_t rssi = get_rssi();
     if (rssi != 1) {
         update_min_rssi(rssi);
+#ifndef CONFIG_ESP_INSIGHTS_META_VERSION_10
+        RET_ON_ERR_WITH_LOG(esp_diag_metrics_report_int(METRICS_TAG, KEY_RSSI, rssi), ESP_LOG_WARN, LOG_TAG,
+                            "Failed to add Wi-Fi metrics key:" KEY_RSSI);
+        RET_ON_ERR_WITH_LOG(esp_diag_metrics_report_int(METRICS_TAG, KEY_MIN_RSSI, s_priv_data.min_rssi), ESP_LOG_WARN, LOG_TAG,
+                            "Failed to add Wi-Fi metrics key:" KEY_MIN_RSSI);
+#else
         RET_ON_ERR_WITH_LOG(esp_diag_metrics_add_int(KEY_RSSI, rssi), ESP_LOG_WARN, LOG_TAG,
                             "Failed to add Wi-Fi metrics key:" KEY_RSSI);
         RET_ON_ERR_WITH_LOG(esp_diag_metrics_add_int(KEY_MIN_RSSI, s_priv_data.min_rssi), ESP_LOG_WARN, LOG_TAG,
                             "Failed to add Wi-Fi metrics key:" KEY_MIN_RSSI);
+#endif
         s_priv_data.prev_rssi = rssi;
-        ESP_LOGI(LOG_TAG, "%s:%"PRIi32" %s:%"PRIi32"", KEY_RSSI, rssi, KEY_MIN_RSSI, s_priv_data.min_rssi);
+        ESP_LOGI(LOG_TAG, "%s:%" PRIi32 " %s:%" PRIi32, KEY_RSSI, rssi, KEY_MIN_RSSI, s_priv_data.min_rssi);
     }
     if (!s_priv_data.status_sent) {
         // if for some reason we were not able to add the status, try again
+#ifndef CONFIG_ESP_INSIGHTS_META_VERSION_10
+        if (esp_diag_metrics_report_bool(METRICS_TAG, KEY_STATUS, s_priv_data.wifi_connected) == ESP_OK) {
+            s_priv_data.status_sent = true;
+        }
+#else
         if (esp_diag_metrics_add_bool(KEY_STATUS, s_priv_data.wifi_connected) == ESP_OK) {
             s_priv_data.status_sent = true;
         }
+#endif
     }
     return ESP_OK;
 }
@@ -149,16 +176,20 @@ esp_err_t esp_diag_wifi_metrics_init(void)
     if (err != ESP_OK) {
         return err;
     }
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(4, 3, 0)
     err = esp_wifi_set_rssi_threshold(WIFI_RSSI_THRESHOLD);
     if (err != ESP_OK) {
         ESP_LOGW(LOG_TAG, "Failed to set rssi threshold value");
     }
-#endif
     esp_diag_metrics_register(METRICS_TAG, KEY_RSSI, "Wi-Fi RSSI", PATH_WIFI_STATION, ESP_DIAG_DATA_TYPE_INT);
     esp_diag_metrics_register(METRICS_TAG, KEY_MIN_RSSI, "Minimum ever Wi-Fi RSSI", PATH_WIFI_STATION, ESP_DIAG_DATA_TYPE_INT);
     esp_diag_metrics_register(METRICS_TAG, KEY_STATUS, "Wi-Fi connect status", PATH_WIFI_STATION, ESP_DIAG_DATA_TYPE_BOOL);
-
+#ifndef CONFIG_ESP_INSIGHTS_META_VERSION_10
+    esp_diag_metrics_add_unit(METRICS_TAG, KEY_RSSI, METRICS_UNIT);
+    esp_diag_metrics_add_unit(METRICS_TAG, KEY_MIN_RSSI, METRICS_UNIT);
+#else
+    esp_diag_metrics_add_unit(KEY_RSSI, METRICS_UNIT);
+    esp_diag_metrics_add_unit(KEY_MIN_RSSI, METRICS_UNIT);
+#endif
     s_priv_data.min_rssi = WIFI_RSSI_THRESHOLD;
     s_priv_data.handle = xTimerCreate("wifi_metrics", SEC2TICKS(DEFAULT_POLLING_INTERVAL),
                                       pdTRUE, NULL, wifi_timer_cb);
@@ -181,9 +212,15 @@ esp_err_t esp_diag_wifi_metrics_deinit(void)
     if (xTimerDelete(s_priv_data.handle, 10) == pdFALSE) {
         ESP_LOGW(LOG_TAG, "Failed to delete heap metric timer");
     }
+#ifdef CONFIG_ESP_INSIGHTS_META_VERSION_10
     esp_diag_metrics_unregister(KEY_RSSI);
     esp_diag_metrics_unregister(KEY_MIN_RSSI);
     esp_diag_metrics_unregister(KEY_STATUS);
+#else
+    esp_diag_metrics_unregister(METRICS_TAG, KEY_RSSI);
+    esp_diag_metrics_unregister(METRICS_TAG, KEY_MIN_RSSI);
+    esp_diag_metrics_unregister(METRICS_TAG, KEY_STATUS);
+#endif
     memset(&s_priv_data, 0, sizeof(s_priv_data));
     return ESP_OK;
 }

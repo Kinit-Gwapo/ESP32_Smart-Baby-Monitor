@@ -2,17 +2,7 @@
 
 This part is used to test the performance of esp-skainet, include wakenet, multinet and AFE modules.
 
-## Get Started
-
-## 1. record test set
-Please refer to [test/record_test_set](./record_test_set/README.md) to record your test case.
-
-## 2. build test app and run all test set
-Please refer to [test/wakenet](./wakenet/README.md) to run test cases.
-
-
-
-## How to use it in CI
+## How to use it
 ### 1. build all test app
 ```
 pip install -r tools/ci/requirement.txt
@@ -21,7 +11,7 @@ python tools/ci/build_apps.py ./test -t esp32s3 -vv
 ```
 
 This script will build all apps in the `esp-skainet/test`, and generate different bins according to different sdkconfig.ci.***.  
-For example, there are `sdkconfig.ci.hilexin` and `sdkconfig.ci.hiesp` in `esp-skainet/test/wakenet`. So after running the above script, `esp-skainet/test/wakenet/IDF_VERSION/build_esp32s3_hilexin` and `esp-skainet/test/wakenet/IDF_VERSION/build_esp32s3_hiesp` will be generated. IDF_VERSION is your idf version.
+For example, there are `sdkconfig.ci.hilexin` and `sdkconfig.ci.hiesp` in `esp-skainet/test/wakenet`. So after running the above script, `esp-skainet/test/wakenet/IDF_VERSION/build_esp32s3_hilexin` and `esp-skainet/test/wakenet/IDF_VERSION/build_esp32s3_hiesp` will be generated. IDF_VERSION is your idf verison.
 
 build rules are determined in `esp-skainet/test/.build-relus.yml`. You can modify this yaml file to set which targets should be build.
 
@@ -30,7 +20,7 @@ build rules are determined in `esp-skainet/test/.build-relus.yml`. You can modif
 ```
 # test wakenet performance
 
-pytest ./test/wakenet --target esp32s3 --config hilexin --noise all|pink|pub|none --snr all|0|5
+pytest ./test/wakenet --target esp32s3
 ```
 The test report will be generated in `./pytest_log/`.
 

@@ -10,28 +10,13 @@ import sys
 from datetime import datetime
 from typing import Callable, List, Optional, Tuple
 
-import pexpect
 import pytest
 from pytest import Config, FixtureRequest, Function, Session
-from pytest_embedded import Dut
 from pytest_embedded.plugin import multi_dut_argument, multi_dut_fixture
 
 IDF_VERSION = os.environ.get('IDF_VERSION')
 PYTEST_ROOT_DIR = str(pathlib.Path(__file__).parent)
 logging.info(f'Pytest root dir: {PYTEST_ROOT_DIR}')
-
-# Anything the firmware prints when it panics, asserts or reboots unexpectedly.
-CRASH_PATTERN = re.compile(
-    rb'Guru Meditation Error'
-    rb'|abort\(\) was called'
-    rb'|assert failed'
-    rb'|CORRUPT HEAP'
-    rb'|Stack canary watchpoint triggered'
-    rb'|Stack smashing protect failure'
-    rb'|ESP_ERROR_CHECK failed'
-    rb'|Backtrace:'
-    rb'|rst:0x[0-9a-fA-F]+ \('
-)
 
 
 @pytest.fixture(scope='session', autouse=True)
@@ -67,17 +52,8 @@ def session_tempdir() -> str:
 @pytest.fixture
 @multi_dut_argument
 def config(request: FixtureRequest) -> str:
-    return request.config.getoption("--config") or 'default'
-
-@pytest.fixture
-@multi_dut_argument
-def noise(request: FixtureRequest) -> str:
-    return request.config.getoption("--noise")
-
-@pytest.fixture
-@multi_dut_argument
-def snr(request: FixtureRequest) -> str:
-    return request.config.getoption("--snr")
+    config_marker = list(request.node.iter_markers(name='config'))
+    return config_marker[0].args[0] if config_marker else 'default'
 
 
 @pytest.fixture
@@ -149,28 +125,6 @@ def build_dir(
     sys.exit(1)
 
 
-@pytest.fixture
-def assert_no_crash(dut: Dut) -> Callable[..., None]:
-    """
-    Return a callable that keeps reading the serial output for `duration` seconds and
-    fails the test as soon as the firmware panics, asserts or reboots.
-
-    It should be called after the expected start-up output has been matched, otherwise
-    the reset reason printed by the ROM bootloader is reported as a crash.
-    """
-
-    def _assert_no_crash(duration: float = 10) -> None:
-        try:
-            match = dut.expect(CRASH_PATTERN, timeout=duration)
-        except pexpect.TIMEOUT:
-            return
-        raise AssertionError(
-            'the app crashed after start-up: {}'.format(match.group(0).decode(errors='replace'))
-        )
-
-    return _assert_no_crash
-
-
 @pytest.fixture(autouse=True)
 @multi_dut_fixture
 def junit_properties(
@@ -194,18 +148,6 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         '--env',
         help='only run tests matching the environment NAME.',
     )
-    base_group.addoption(
-        '--config',
-        help='only run tests matching the config NAME.',
-    )
-    base_group.addoption(
-        '--noise',
-        help='only run tests matching the noise NAME.',
-    )
-    base_group.addoption(
-        '--snr',
-        help='only run tests with the snr dB.',
-    )
 
 
 def pytest_configure(config: Config) -> None:
@@ -223,9 +165,6 @@ def pytest_configure(config: Config) -> None:
     config.stash[_idf_pytest_embedded_key] = IdfPytestEmbedded(
         target=target,
         env_name=config.getoption('env'),
-        config=config.getoption('config'),
-        noise=config.getoption('noise'),
-        snr=config.getoption('snr'),
     )
     config.pluginmanager.register(config.stash[_idf_pytest_embedded_key])
 
@@ -242,16 +181,10 @@ class IdfPytestEmbedded:
         self,
         target: Optional[str] = None,
         env_name: Optional[str] = None,
-        config: Optional[str] = None,
-        noise: Optional[str] = None,
-        snr: Optional[str] = None,
     ):
         # CLI options to filter the test cases
         self.target = target
         self.env_name = env_name
-        self.config = config
-        self.noise = noise
-        self.snr = snr
 
         self._failed_cases: List[
             Tuple[str, bool, bool]
@@ -262,12 +195,6 @@ class IdfPytestEmbedded:
         if self.target:
             self.target = self.target.lower()
             session.config.option.target = self.target
-    
-    @pytest.hookimpl(tryfirst=True)
-    def pytest_sessionstart(self, session: Session) -> None:
-        if self.config:
-            self.config = self.config.lower()
-            session.config.option.config = self.config
 
     # @pytest.hookimpl(tryfirst=True)
     def pytest_collection_modifyitems(self, items: List[Function]) -> None:
@@ -286,8 +213,3 @@ class IdfPytestEmbedded:
         if self.env_name:
             def item_envs(item): return [m.args[0] for m in item.iter_markers(name='env')]
             items[:] = [item for item in items if self.env_name in item_envs(item)]
-        
-        if self.config:
-            def item_configs(item): return [m.args[0] for m in item.iter_markers(name='config')]
-            items[:] = [item for item in items if self.config in item_configs(item)]
-        

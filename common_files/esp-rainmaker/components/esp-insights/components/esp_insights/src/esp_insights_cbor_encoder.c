@@ -1,16 +1,8 @@
-// Copyright 2021 Espressif Systems (Shanghai) PTE LTD
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+/*
+ * SPDX-FileCopyrightText: 2021-2022 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
 #include <stdint.h>
 #include <esp_log.h>
@@ -22,16 +14,38 @@
 #if CONFIG_ESP_INSIGHTS_COREDUMP_ENABLE
 #include <esp_core_dump.h>
 #endif /* CONFIG_ESP_INSIGHTS_COREDUMP_ENABLE */
+
+#include <esp_diag_data_store.h>
 #include <esp_diagnostics_metrics.h>
 #include <esp_diagnostics_variables.h>
 #include <soc/soc_memory_layout.h>
 #include "esp_insights_cbor_encoder.h"
 
+#define TAG "cbor_encoder"
 
-static CborEncoder s_encoder, s_result_map, s_diag_map, s_diag_data_map;
+#define METRICS_PATH_VALUE      "M"
+#define VARIABLES_PATH_VALUE    "P"
+
+static CborEncoder s_encoder, s_result_map, s_diag_map, s_diag_data_map, s_diag_conf_map;
 static CborEncoder s_meta_encoder, s_meta_result_map, s_diag_meta_map, s_diag_meta_data_map;
 
+#define CBOR_ENC_MAX_CBS    10
+static struct cbor_encoder_data {
+    insights_cbor_encoder_cb_t cb[CBOR_ENC_MAX_CBS];
+    int cb_cnt;
+} s_priv_data;
+
 static inline void _cbor_encode_meta_hdr(CborEncoder *hdr_map, const rtc_store_meta_header_t *hdr);
+
+esp_err_t esp_insights_cbor_encoder_register_meta_cb(insights_cbor_encoder_cb_t cb)
+{
+    if (s_priv_data.cb_cnt == CBOR_ENC_MAX_CBS) {
+        return ESP_ERR_NO_MEM;
+    }
+    ESP_LOGV(TAG, "Registering callback %p", cb);
+    s_priv_data.cb[s_priv_data.cb_cnt++] = cb;
+    return ESP_OK;
+}
 
 void esp_insights_cbor_encode_diag_begin(void *data, size_t data_size, const char *version)
 {
@@ -67,15 +81,26 @@ void esp_insights_cbor_encode_diag_data_begin(void)
     cbor_encoder_create_map(&s_diag_map, &s_diag_data_map, CborIndefiniteLength);
 }
 
+void esp_insights_cbor_encode_diag_conf_data_begin(void)
+{
+    cbor_encode_text_stringz(&s_diag_data_map, "configs");
+    cbor_encoder_create_array(&s_diag_data_map, &s_diag_conf_map, CborIndefiniteLength);
+}
+
 void esp_insights_cbor_encode_diag_data_end(void)
 {
     cbor_encoder_close_container(&s_diag_map, &s_diag_data_map);
 }
 
+void esp_insights_cbor_encode_diag_conf_data_end(void)
+{
+    cbor_encoder_close_container(&s_diag_data_map, &s_diag_conf_map);
+}
+
 #if CONFIG_ESP_INSIGHTS_COREDUMP_ENABLE
 void esp_insights_cbor_encode_diag_crash(esp_core_dump_summary_t *summary)
 {
-    uint8_t i;
+    uint32_t i = 0;
     CborEncoder crash_map, val_list, bt_list;
 
     cbor_encode_text_stringz(&s_diag_data_map, "crash");
@@ -171,7 +196,7 @@ static union encode_scratch_buf {
     esp_diag_data_pt_t data_pt;
 #endif
     esp_diag_log_data_t log_data_pt;
-    char sha_sum[2 * SHA_SIZE + 1];
+    char sha_sum[DIAG_HEX_SHA_SIZE + 1];
 } enc_scratch_buf;
 
 static inline uint8_t to_hex_digit(unsigned val)
@@ -179,7 +204,7 @@ static inline uint8_t to_hex_digit(unsigned val)
     return (val < 10) ? ('0' + val) : ('a' + val - 10);
 }
 
-static void bytes_to_hex(uint8_t *src, uint8_t *dst, int in_len)
+void bytes_to_hex(uint8_t *src, uint8_t *dst, int in_len)
 {
     for (int i = 0; i < in_len; i++) {
         dst[2 * i] = to_hex_digit(src[i] >> 4);
@@ -191,7 +216,7 @@ static void bytes_to_hex(uint8_t *src, uint8_t *dst, int in_len)
 static inline void _cbor_encode_meta_hdr(CborEncoder *hdr_map, const rtc_store_meta_header_t *hdr)
 {
     cbor_encode_text_stringz(hdr_map, "sha256");
-    bytes_to_hex((uint8_t *) hdr->sha_sum, (uint8_t *) enc_scratch_buf.sha_sum, SHA_SIZE); // expand uint8 packed data to hex
+    bytes_to_hex((uint8_t *) hdr->sha_sum, (uint8_t *) enc_scratch_buf.sha_sum, DIAG_SHA_SIZE); // expand uint8 packed data to hex
     cbor_encode_text_stringz(hdr_map, enc_scratch_buf.sha_sum);
     cbor_encode_text_stringz(hdr_map, "gen_id");
     cbor_encode_uint(hdr_map, hdr->gen_id);
@@ -489,7 +514,18 @@ static void encode_str_data_pt(CborEncoder *array, const uint8_t *data)
     // copy at aligned address to avoid potential alignment issue
     memcpy(m_data, data, sizeof(esp_diag_str_data_pt_t));
     cbor_encode_text_stringz(&map, "n");
+#ifndef CONFIG_ESP_INSIGHTS_META_VERSION_10
+    char temp_path_key[10] = {0};
+    snprintf(temp_path_key, sizeof(temp_path_key), "%s", ((m_data->type & 0xffff)==ESP_DIAG_DATA_PT_METRICS)?METRICS_PATH_VALUE:VARIABLES_PATH_VALUE);
+    CborEncoder key_arr;
+    cbor_encoder_create_array(&map, &key_arr, CborIndefiniteLength);
+    cbor_encode_text_stringz(&key_arr, temp_path_key);
+    cbor_encode_text_stringz(&key_arr, m_data->tag);
+    cbor_encode_text_stringz(&key_arr, m_data->key);
+    cbor_encoder_close_container(&map, &key_arr);
+#else
     cbor_encode_text_stringz(&map, m_data->key);
+#endif
     cbor_encode_text_stringz(&map, "v");
     cbor_encode_text_stringz(&map, m_data->value.str);
     cbor_encode_text_stringz(&map, "t");
@@ -505,9 +541,19 @@ static void encode_data_pt(CborEncoder *array, const uint8_t *data)
     esp_diag_data_pt_t *m_data = &enc_scratch_buf.data_pt;
     // copy at aligned address to avoid potential alignment issue
     memcpy(m_data, data, sizeof(esp_diag_data_pt_t));
-
     cbor_encode_text_stringz(&map, "n");
+#ifndef CONFIG_ESP_INSIGHTS_META_VERSION_10
+    char temp_path_key[10] = {0};
+    snprintf(temp_path_key, sizeof(temp_path_key), "%s", ((m_data->type & 0xffff)==ESP_DIAG_DATA_PT_METRICS)?METRICS_PATH_VALUE:VARIABLES_PATH_VALUE);
+    CborEncoder key_arr;
+    cbor_encoder_create_array(&map, &key_arr, CborIndefiniteLength);
+    cbor_encode_text_stringz(&key_arr, temp_path_key);
+    cbor_encode_text_stringz(&key_arr, m_data->tag);
+    cbor_encode_text_stringz(&key_arr, m_data->key);
+    cbor_encoder_close_container(&map, &key_arr);
+#else
     cbor_encode_text_stringz(&map, m_data->key);
+#endif
     cbor_encode_text_stringz(&map, "v");
     switch (m_data->data_type) {
         case ESP_DIAG_DATA_TYPE_BOOL:
@@ -546,6 +592,7 @@ static size_t encode_data_points(const uint8_t *data, size_t size, const char *k
     assert(key);
     size_t i = 0;
     CborEncoder array;
+    /* FIXME */
     rtc_store_non_critical_data_hdr_t header;
     esp_diag_data_type_t data_type;
 
@@ -556,6 +603,7 @@ static size_t encode_data_points(const uint8_t *data, size_t size, const char *k
     }
     cbor_encode_text_stringz(&s_diag_data_map, key);
     cbor_encoder_create_array(&s_diag_data_map, &array, CborIndefiniteLength);
+
     uint8_t meta_idx = data[0];
     while (size > sizeof(header)) { // if remaining
         if (data[i] != meta_idx) {
@@ -580,11 +628,10 @@ static size_t encode_data_points(const uint8_t *data, size_t size, const char *k
             break;
         }
 
-        if (!header.dg || !esp_ptr_in_drom(header.dg) || !header.len) {
+        if (!header.len) {
 #if INSIGHTS_DEBUG_ENABLED
             // invalid record
-            printf("%s: invalid record, header.dg %p, ptr_in_drom %d, header.len %d\n",
-                   "insights_cbor_enocoder", header.dg, esp_ptr_in_drom(header.dg), header.len);
+            printf("%s: invalid record, header.len %d\n", "insights_cbor_enocoder", header.len);
 
             ESP_LOG_BUFFER_HEX_LEVEL("cbor_enc", data, size, ESP_LOG_INFO);
 #endif
@@ -637,8 +684,7 @@ void esp_insights_cbor_encode_meta_begin(void *data, size_t data_size, const cha
     cbor_encode_text_stringz(&s_diag_meta_map, version);
 
     cbor_encode_text_stringz(&s_diag_meta_map, "ts");
-    cbor_encode_uint(&s_diag_meta_map, esp_diag_timestamp_get());
-
+    cbor_encode_uint(&s_diag_meta_map, esp_diag_timestamp_get()); 
     cbor_encode_text_stringz(&s_diag_meta_map, "sha256");
     cbor_encode_text_stringz(&s_diag_meta_map, sha256);
 }
@@ -661,19 +707,60 @@ void esp_insights_cbor_encode_meta_data_end(void)
     cbor_encoder_close_container(&s_diag_meta_map, &s_diag_meta_data_map);
 }
 
+void esp_insights_cbor_encode_conf_meta_data_begin(void)
+{
+    cbor_encode_text_stringz(&s_diag_meta_map, "data");
+    cbor_encoder_create_map(&s_diag_meta_map, &s_diag_meta_data_map, CborIndefiniteLength);
+#ifdef NEW_META_STRUCT
+    for (int i = 0; i < s_priv_data.cb_cnt; i++) {
+        if (s_priv_data.cb[i]) {
+            s_priv_data.cb[i] (&s_diag_meta_data_map, INSIGHTS_MSG_TYPE_META);
+        }
+    }
+#endif
+}
+
+/** Vikram: remove? */
+void esp_insights_cbor_encode_conf_meta_data_end(void)
+{
+    cbor_encoder_close_container(&s_diag_meta_map, &s_diag_meta_data_map);
+}
+
 #if CONFIG_DIAG_ENABLE_METRICS
 static void encode_metrics_meta_element(CborEncoder *map, const esp_diag_metrics_meta_t *metrics)
 {
     CborEncoder id_map;
+#ifdef NEW_META_STRUCT
+    CborEncoder m_map;
+#endif
     cbor_encode_text_stringz(map, metrics->key);
+#ifdef NEW_META_STRUCT
+    cbor_encoder_create_map(map, &m_map, CborIndefiniteLength);
+    cbor_encode_text_stringz(&m_map, "m"); // a metrics meta entry
+    cbor_encoder_create_map(&m_map, &id_map, CborIndefiniteLength);
+#else
     cbor_encoder_create_map(map, &id_map, CborIndefiniteLength);
+#endif
+#ifndef TAG_IS_OUTER_KEY
+    cbor_encode_text_stringz(&id_map, "tag");
+    cbor_encode_text_stringz(&id_map, metrics->tag);
+#endif
     cbor_encode_text_stringz(&id_map, "label");
     cbor_encode_text_stringz(&id_map, metrics->label);
     cbor_encode_text_stringz(&id_map, "path");
     cbor_encode_text_stringz(&id_map, metrics->path);
     cbor_encode_text_stringz(&id_map, "data_type");
     cbor_encode_uint(&id_map, metrics->type);
+    if (metrics->unit) {
+        cbor_encode_text_stringz(&id_map, "unit");
+        cbor_encode_text_stringz(&id_map, metrics->unit);
+    }
+#ifdef NEW_META_STRUCT
+    cbor_encoder_close_container(&m_map, &id_map); // close metrics
+    cbor_encoder_close_container(map, &m_map);
+#else
     cbor_encoder_close_container(map, &id_map);
+#endif
 }
 
 void esp_insights_cbor_encode_meta_metrics(const esp_diag_metrics_meta_t *metrics, uint32_t metrics_len)
@@ -681,14 +768,73 @@ void esp_insights_cbor_encode_meta_metrics(const esp_diag_metrics_meta_t *metric
     if (!metrics || !metrics_len) {
         return;
     }
-    uint32_t i;
     CborEncoder map;
+#ifdef NEW_META_STRUCT
+    CborEncoder metrics_map;
+    cbor_encode_text_stringz(&s_diag_meta_data_map, METRICS_PATH_VALUE);
+    cbor_encoder_create_map(&s_diag_meta_data_map, &metrics_map, CborIndefiniteLength);
+    // d: descendants map
+    cbor_encode_text_stringz(&metrics_map, "d");
+    cbor_encoder_create_map(&metrics_map, &map, CborIndefiniteLength);
+    // d: descendants map
+    // enabled config for data
+#else
     cbor_encode_text_stringz(&s_diag_meta_data_map, "metrics");
     cbor_encoder_create_map(&s_diag_meta_data_map, &map, CborIndefiniteLength);
-    for (i = 0; i < metrics_len; i++) {
+#endif
+#ifndef TAG_IS_OUTER_KEY
+    for (int i = 0; i < metrics_len; i++) {
         encode_metrics_meta_element(&map, (metrics + i));
     }
+#else
+    for (int i = 0; i < metrics_len; i++) {
+        const esp_diag_metrics_meta_t *metrics_i = metrics + i;
+        // check if this group was already encoded
+        bool encoded = false;
+        for (int j = 0; j < i; j++) {
+            const esp_diag_metrics_meta_t *metrics_j = metrics + j;
+            // ESP_LOGI(TAG, "Comparing tags %s %s", metrics_i->tag, metrics_j->tag);
+            if (metrics_j->tag == metrics_i->tag) {
+                encoded = true;
+                break;
+            }
+        }
+        if (encoded == false) {
+            // encode all the metrices with the group
+            ESP_LOGD(TAG, "Encoding new tag %s", metrics_i->tag);
+            CborEncoder tag_map;
+            cbor_encode_text_stringz(&map, metrics_i->tag);
+#ifdef NEW_META_STRUCT
+            CborEncoder tag_d_map;
+            cbor_encoder_create_map(&map, &tag_d_map, CborIndefiniteLength);
+            cbor_encode_text_stringz(&tag_d_map, "d");
+            cbor_encoder_create_map(&tag_d_map, &tag_map, CborIndefiniteLength);
+#else
+            cbor_encoder_create_map(&map, &tag_map, CborIndefiniteLength);
+#endif
+            for (int j = i; j < metrics_len; j++) {
+                const esp_diag_metrics_meta_t *metrics_j = metrics + j;
+                if (metrics_j->tag == metrics_i->tag) {
+                    ESP_LOGD(TAG, "Encoding key %s", metrics_j->key);
+                    encode_metrics_meta_element(&tag_map, metrics_j);
+                }
+            }
+#ifdef NEW_META_STRUCT
+            cbor_encoder_close_container(&tag_d_map, &tag_map);
+            cbor_encoder_close_container(&map, &tag_d_map);
+#else
+            cbor_encoder_close_container(&map, &tag_map);
+#endif
+        }
+    }
+#endif
+#ifdef NEW_META_STRUCT
+    // close d: descendants
+    cbor_encoder_close_container(&metrics_map, &map);
+    cbor_encoder_close_container(&s_diag_meta_data_map, &metrics_map);
+#else
     cbor_encoder_close_container(&s_diag_meta_data_map, &map);
+#endif
 }
 #endif /* CONFIG_DIAG_ENABLE_METRICS */
 
@@ -696,15 +842,37 @@ void esp_insights_cbor_encode_meta_metrics(const esp_diag_metrics_meta_t *metric
 static void encode_variable_meta_element(CborEncoder *map, const esp_diag_variable_meta_t *variable)
 {
     CborEncoder id_map;
+#ifdef NEW_META_STRUCT
+    CborEncoder m_map;
+#endif
     cbor_encode_text_stringz(map, variable->key);
+#ifdef NEW_META_STRUCT
+    cbor_encoder_create_map(map, &m_map, CborIndefiniteLength);
+    cbor_encode_text_stringz(&m_map, "p"); // a variable meta entry
+    cbor_encoder_create_map(&m_map, &id_map, CborIndefiniteLength);
+#else
     cbor_encoder_create_map(map, &id_map, CborIndefiniteLength);
+#endif
+#ifndef TAG_IS_OUTER_KEY
+    cbor_encode_text_stringz(&id_map, "tag");
+    cbor_encode_text_stringz(&id_map, variable->tag);
+#endif
     cbor_encode_text_stringz(&id_map, "label");
     cbor_encode_text_stringz(&id_map, variable->label);
     cbor_encode_text_stringz(&id_map, "path");
     cbor_encode_text_stringz(&id_map, variable->path);
     cbor_encode_text_stringz(&id_map, "data_type");
     cbor_encode_uint(&id_map, variable->type);
+    if (variable->unit) {
+        cbor_encode_text_stringz(&id_map, "unit");
+        cbor_encode_text_stringz(&id_map, variable->unit);
+    }
+#ifdef NEW_META_STRUCT
+    cbor_encoder_close_container(&m_map, &id_map); // close variable entry
+    cbor_encoder_close_container(map, &m_map);
+#else
     cbor_encoder_close_container(map, &id_map);
+#endif
 }
 
 void esp_insights_cbor_encode_meta_variables(const esp_diag_variable_meta_t *variables, uint32_t variables_len)
@@ -712,13 +880,68 @@ void esp_insights_cbor_encode_meta_variables(const esp_diag_variable_meta_t *var
     if (!variables || !variables_len) {
         return;
     }
-    uint32_t j;
+
     CborEncoder map;
+#ifdef NEW_META_STRUCT
+    CborEncoder variables_map;
+    cbor_encode_text_stringz(&s_diag_meta_data_map, VARIABLES_PATH_VALUE);
+    cbor_encoder_create_map(&s_diag_meta_data_map, &variables_map, CborIndefiniteLength);
+    // d: descendants map
+    cbor_encode_text_stringz(&variables_map, "d");
+    cbor_encoder_create_map(&variables_map, &map, CborIndefiniteLength);
+#else
     cbor_encode_text_stringz(&s_diag_meta_data_map, "params");
     cbor_encoder_create_map(&s_diag_meta_data_map, &map, CborIndefiniteLength);
-    for (j = 0; j < variables_len; j++) {
-        encode_variable_meta_element(&map, (variables + j));
+#endif
+#ifndef TAG_IS_OUTER_KEY
+    for (int i = 0; i < variables_len; i++) {
+        encode_variable_meta_element(&map, (variables + i));
     }
+#else
+    for (int i = 0; i < variables_len; i++) {
+        const esp_diag_variable_meta_t *variables_i = variables + i;
+        // check if this group was already encoded
+        bool encoded = false;
+        for (int j = 0; j < i; j++) {
+            const esp_diag_variable_meta_t *variables_j = variables + j;
+            if (variables_j->tag == variables_i->tag) {
+                encoded = true;
+                break;
+            }
+        }
+        if (encoded == false) {
+            CborEncoder tag_map;
+            // encode all the metrices with the group
+            cbor_encode_text_stringz(&map, variables_i->tag);
+#ifdef NEW_META_STRUCT
+            CborEncoder tag_d_map;
+            cbor_encoder_create_map(&map, &tag_d_map, CborIndefiniteLength);
+            cbor_encode_text_stringz(&tag_d_map, "d");
+            cbor_encoder_create_map(&tag_d_map, &tag_map, CborIndefiniteLength);
+#else
+            cbor_encoder_create_map(&map, &tag_map, CborIndefiniteLength);
+#endif
+            for (int j = i; j < variables_len; j++) {
+                const esp_diag_variable_meta_t *variables_j = variables + j;
+                if (variables_j->tag == variables_i->tag) {
+                    encode_variable_meta_element(&tag_map, variables_j);
+                }
+            }
+#ifdef NEW_META_STRUCT
+            cbor_encoder_close_container(&tag_d_map, &tag_map);
+            cbor_encoder_close_container(&map, &tag_d_map);
+#else
+            cbor_encoder_close_container(&map, &tag_map);
+#endif
+        }
+    }
+#endif
+#ifdef NEW_META_STRUCT
+    // close d: descendants
+    cbor_encoder_close_container(&variables_map, &map);
+    cbor_encoder_close_container(&s_diag_meta_data_map, &variables_map);
+#else
     cbor_encoder_close_container(&s_diag_meta_data_map, &map);
+#endif
 }
 #endif /* CONFIG_DIAG_ENABLE_VARIABLES */

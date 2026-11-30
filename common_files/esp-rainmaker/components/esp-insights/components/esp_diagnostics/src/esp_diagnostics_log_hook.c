@@ -1,16 +1,8 @@
-// Copyright 2021 Espressif Systems (Shanghai) PTE LTD
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+/*
+ * SPDX-FileCopyrightText: 2021-2022 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
 #include "stdio.h"
 #include "string.h"
@@ -21,17 +13,11 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-/* Onwards esp-idf v5.0 esp_cpu_process_stack_pc() is moved to
- * components/xtensa/include/esp_cpu_utils.h
- */
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
-    #if CONFIG_IDF_TARGET_ARCH_XTENSA
-        #include "esp_cpu_utils.h"
-    #else /* CONFIG_IDF_TARGET_ARCH_RISCV */
-        #define esp_cpu_process_stack_pc(x) (x)   // dummy definition to avoid compilation error
-    #endif
-#else // For esp-idf version <= v4.4
-    #include "soc/cpu.h"
+/* Available in ESP-IDF >= 5.1 */
+#if CONFIG_IDF_TARGET_ARCH_XTENSA
+    #include "esp_cpu_utils.h"
+#else /* CONFIG_IDF_TARGET_ARCH_RISCV */
+    #define esp_cpu_process_stack_pc(x) (x)   // dummy definition to avoid compilation error
 #endif
 
 #define IS_LOG_TYPE_ENABLED(type) (s_priv_data.init && (type & s_priv_data.enabled_log_type))
@@ -167,7 +153,7 @@ static void get_tlv_from_ap(esp_diag_log_data_t *log, const char *format, va_lis
             case 'i':
                 switch (mf) {
                     case MOD_NONE: /* none, no modifier found */
-                    case MOD_z: /* singed integer of size size_t */
+                    case MOD_z: /* signed integer of size size_t */
                         arg_val.i = va_arg(ap, int);
                         err = append_arg(log->msg_args, &out_size, arg_max_len, ARG_TYPE_INT, sizeof(int), &arg_val.i);
                         break;
@@ -219,7 +205,7 @@ static void get_tlv_from_ap(esp_diag_log_data_t *log, const char *format, va_lis
                         arg_val.u = va_arg(ap, unsigned int);
                         err = append_arg(log->msg_args, &out_size, arg_max_len, ARG_TYPE_UINT, len, &arg_val.u);
                         break;
-                    case MOD_hh:    /* unsinged char */
+                    case MOD_hh:    /* unsigned char */
                         arg_val.uc = va_arg(ap, unsigned int);
                         err = append_arg(log->msg_args, &out_size, arg_max_len, ARG_TYPE_UCHAR, len, &arg_val.uc);
                         break;
@@ -332,11 +318,7 @@ static esp_err_t diag_log_add(esp_diag_log_type_t type, uint32_t pc, const char 
     log.msg_args_len = strlen((char *)log.msg_args);
 #endif
     va_end(ap);
-#if ESP_IDF_VERSION_MAJOR == 4 && ESP_IDF_VERSION_MINOR < 3
-    task_name = pcTaskGetTaskName(NULL);
-#else
     task_name = pcTaskGetName(NULL);
-#endif
     if (task_name) {
         strlcpy(log.task_name, task_name, sizeof(log.task_name));
     }
@@ -427,6 +409,38 @@ void __wrap_log_printf(const char *format, ...)
     va_end(list);
 }
 #endif
+
+void esp_diag_log_writev(esp_log_level_t level,
+                         const char *tag,
+                         const char *format,
+                         va_list args)
+{
+#ifndef CONFIG_DIAG_LOG_DROP_WIFI_LOGS
+    /* Only collect logs with "wifi" tag */
+    if (strcmp(tag, "wifi") == 0) {
+        uint32_t pc = 0;
+        pc = esp_cpu_process_stack_pc((uint32_t)__builtin_return_address(0));
+        esp_diag_log(level, pc, tag, format, args);
+    }
+#endif /* !CONFIG_DIAG_LOG_DROP_WIFI_LOGS */
+}
+
+void esp_diag_log_write(esp_log_level_t level,
+                        const char *tag,
+                        const char *format,
+                        va_list list)
+{
+#ifndef BOOTLOADER_BUILD
+    /* Logs with "wifi" tag, will be collected in esp_log_writev() */
+    if (strcmp(tag, "wifi") != 0) {
+        uint32_t pc = 0;
+        pc = esp_cpu_process_stack_pc((uint32_t)__builtin_return_address(0));
+        esp_diag_log(level, pc, tag, format, list);
+    }
+#endif
+}
+
+#if !CONFIG_DIAG_USE_EXTERNAL_LOG_WRAP
 /* Wrapping esp_log_write() and esp_log_writev() reduces the
  * changes required in esp_log module to support diagnostics
  */
@@ -440,15 +454,7 @@ void __wrap_esp_log_writev(esp_log_level_t level,
                            const char *format,
                            va_list args)
 {
-#ifndef CONFIG_DIAG_LOG_DROP_WIFI_LOGS
-    /* Only collect logs with "wifi" tag */
-    if (strcmp(tag, "wifi") == 0) {
-        uint32_t pc = 0;
-        pc = esp_cpu_process_stack_pc((uint32_t)__builtin_return_address(0));
-        esp_diag_log(level, pc, tag, format, args);
-    }
-#endif /* !CONFIG_DIAG_LOG_DROP_WIFI_LOGS */
-
+    esp_diag_log_write(level, tag, format, args);
     __real_esp_log_writev(level, tag, format, args);
 }
 
@@ -458,14 +464,8 @@ void __wrap_esp_log_write(esp_log_level_t level,
 {
     va_list list;
     va_start(list, format);
-#ifndef BOOTLOADER_BUILD
-    /* Logs with "wifi" tag, will be collected in esp_log_writev() */
-    if (strcmp(tag, "wifi") != 0) {
-        uint32_t pc = 0;
-        pc = esp_cpu_process_stack_pc((uint32_t)__builtin_return_address(0));
-        esp_diag_log(level, pc, tag, format, list);
-    }
-#endif
+    esp_diag_log_writev(level, tag, format, list);
     esp_log_writev(level, tag, format, list);
     va_end(list);
 }
+#endif // CONFIG_DIAG_USE_EXTERNAL_LOG_WRAP

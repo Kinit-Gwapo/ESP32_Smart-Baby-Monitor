@@ -69,6 +69,7 @@ dkms.conf
 # Application project files
 **/sdkconfig
 **/sdkconfig.old
+**/sdkconfig.bmgr_board.old
 **/build
 **/cloud_cfg/*.key
 **/cloud_cfg/*.crt
@@ -83,3 +84,18 @@ docs/docusaurus/website/node_modules
 # IDF package manager
 **/managed_components/
 *.lock
+
+# Patch files
+*.patch
+
+# Failed patch files
+*.rej
+*.orig
+
+
+# esp_rainmaker test_app local unit-test runner artifacts (run_unit_tests_local.sh)
+/resource-pool-cli.py
+/.resource_id
+/.job_id
+/.rainmaker_claim/
+components/esp_rainmaker/test_app/result.txt

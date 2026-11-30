@@ -1,15 +1,11 @@
-if((${IDF_TARGET} STREQUAL "esp32s3") OR (${IDF_TARGET} STREQUAL "esp32p4") OR (${IDF_TARGET} STREQUAL "esp32"))
 set(srcs
-    wn_perf_tester.c
-    mn_perf_tester.c
-    perf_tester_cmd.c
+    perf_tester.c
     )
 
 set(requires
     hardware_driver
-    player
-    console
     esp-sr
+    player
     )
 
 idf_component_register(
@@ -17,4 +13,3 @@ idf_component_register(
     INCLUDE_DIRS "."
     REQUIRES ${requires})
 
-endif()

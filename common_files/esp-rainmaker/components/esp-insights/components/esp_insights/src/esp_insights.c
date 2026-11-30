@@ -1,24 +1,23 @@
-// Copyright 2021 Espressif Systems (Shanghai) PTE LTD
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-#include <string.h>
-#include <esp_log.h>
-#include <esp_wifi.h>
-#include <esp_core_dump.h>
+/*
+ * SPDX-FileCopyrightText: 2021-2024 Espressif Systems (Shanghai) CO LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 #include <freertos/FreeRTOS.h>
 #include <freertos/timers.h>
 #include <freertos/semphr.h>
-#include <rtc_store.h>
+
+#include <string.h>
+#include <esp_log.h>
+#include <esp_wifi.h>
+#if CONFIG_ESP_COREDUMP_ENABLE
+#include <esp_core_dump.h>
+#endif
+
+#include <nvs.h>
+#include <esp_crc.h>
+#include <esp_diag_data_store.h>
 #include <esp_diagnostics.h>
 #include <esp_diagnostics_metrics.h>
 #include <esp_diagnostics_variables.h>
@@ -32,14 +31,15 @@
 
 #include "esp_insights_client_data.h"
 #include "esp_insights_encoder.h"
+#include "esp_insights_cbor_decoder.h"
 
-#include <esp_idf_version.h>
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
-#include <esp_mac.h>
+#ifdef CONFIG_ESP_INSIGHTS_CMD_RESP_ENABLED
+#define INSIGHTS_CMD_RESP 1
 #endif
 
+#include <esp_mac.h>
+
 #define INSIGHTS_DEBUG_ENABLED      CONFIG_ESP_INSIGHTS_DEBUG_ENABLED
-#define APP_ELF_SHA256_LEN          (CONFIG_APP_RETRIEVE_LEN_ELF_SHA + 1)
 
 #if CONFIG_ESP_INSIGHTS_CLOUD_POST_MIN_INTERVAL_SEC > CONFIG_ESP_INSIGHTS_CLOUD_POST_MAX_INTERVAL_SEC
 #error "CONFIG_ESP_INSIGHTS_CLOUD_POST_MIN_INTERVAL_SEC must be less than or equal to CONFIG_ESP_INSIGHTS_CLOUD_POST_MAX_INTERVAL_SEC"
@@ -49,18 +49,41 @@
 #define CLOUD_REPORTING_PERIOD_MAX_SEC    CONFIG_ESP_INSIGHTS_CLOUD_POST_MAX_INTERVAL_SEC
 #define CLOUD_REPORTING_TIMEOUT_TICKS     ((30 * 1000) / portTICK_PERIOD_MS)
 
-#if CONFIG_RTC_STORE_DATA_SIZE > (1024 * 4)
-#define INSIGHTS_DATA_MAX_SIZE  (CONFIG_RTC_STORE_DATA_SIZE - 1024)
+#if defined(CONFIG_DIAG_DATA_STORE_RTC) || defined(CONFIG_DIAG_DATA_STORE_RAM)
+
+#if CONFIG_DIAG_DATA_STORE_RTC
+#define DATA_STORE_SIZE CONFIG_RTC_STORE_DATA_SIZE
 #else
-#define INSIGHTS_DATA_MAX_SIZE  CONFIG_RTC_STORE_DATA_SIZE
+#define DATA_STORE_SIZE CONFIG_RAM_STORE_DATA_SIZE
 #endif
+
+#if DATA_STORE_SIZE > (1024 * 4)
+#define INSIGHTS_DATA_MAX_SIZE  (DATA_STORE_SIZE - 1024)
+#else
+#define INSIGHTS_DATA_MAX_SIZE  DATA_STORE_SIZE
+#endif
+
+#else /* defined(CONFIG_DIAG_DATA_STORE_RTC) || defined(CONFIG_DIAG_DATA_STORE_RAM) */
+/* TODO: Hardcoding it to 6K but needs to think about clearer way to define this */
+#define INSIGHTS_DATA_MAX_SIZE (1024 * 6)
+#endif /* defined(CONFIG_DIAG_DATA_STORE_RTC) || defined(CONFIG_DIAG_DATA_STORE_RAM) */
 
 #define INSIGHTS_READ_BUF_SIZE  (1024)  // read this much data from data store in one go
 
 #define SEND_INSIGHTS_META (CONFIG_DIAG_ENABLE_METRICS || CONFIG_DIAG_ENABLE_VARIABLES)
-#define KEY_LOG_WR_FAIL    "log_wr_fail"
+
+/* TAG for reporting generic miscellaneous insights. Different from ESP_LOGx tag */
+#define TAG_DIAG            "diag"
+#define KEY_LOG_WR_FAIL     "log_wr_fail"
+
+#define DIAG_DATA_STORE_CRC_KEY "rtc_buf_sha"
+#define INSIGHTS_NVS_NAMESPACE  "storage"
 
 ESP_EVENT_DEFINE_BASE(INSIGHTS_EVENT);
+
+#ifdef CONFIG_ESP_INSIGHTS_ENABLED
+
+static const char *TAG = "esp_insights"; /* tag for ESP_LOGx */
 
 typedef struct esp_insights_entry {
     esp_rmaker_work_fn_t work_fn;
@@ -77,9 +100,13 @@ typedef struct {
     int data_msg_id;
     uint32_t data_msg_len;
     SemaphoreHandle_t data_lock;
-    char app_sha256[APP_ELF_SHA256_LEN];
+    char app_sha256[DIAG_HEX_SHA_SIZE + 1];
     bool data_sent;
 #if SEND_INSIGHTS_META
+#if INSIGHTS_CMD_RESP
+     bool conf_meta_msg_pending;
+     uint32_t conf_meta_msg_id;
+#endif
     bool meta_msg_pending;
     uint32_t meta_msg_id;
     uint32_t meta_crc;
@@ -89,15 +116,17 @@ typedef struct {
     TimerHandle_t data_send_timer; /* timer to reset data_send_inprogress flag on timeout */
     char *node_id;
     int boot_msg_id;   /* To track whether first message is sent or not, -1:failed, 0:success, >0:inprogress */
+#if INSIGHTS_CMD_RESP
+    int conf_msg_id;
+#endif
     bool init_done;     /* insights init done */
     bool enabled;       /* insights enable is done */
 } esp_insights_data_t;
 
-#ifdef CONFIG_ESP_INSIGHTS_ENABLED
-
-static const char *TAG = "esp_insights";
 static esp_insights_data_t s_insights_data;
 static esp_insights_entry_t *s_periodic_insights_entry;
+
+extern esp_err_t esp_insights_cmd_resp_init(void);
 
 static void esp_insights_first_call(void *priv_data)
 {
@@ -107,7 +136,7 @@ static void esp_insights_first_call(void *priv_data)
     esp_insights_entry_t *entry = (esp_insights_entry_t *)priv_data;
     esp_rmaker_work_queue_add_task(entry->work_fn, entry->priv_data);
     /* Start timer here so that the function is called periodically */
-    ESP_LOGI(TAG, "Scheduling Insights timer for %"PRIu32" seconds.", entry->cur_seconds);
+    ESP_LOGI(TAG, "Scheduling Insights timer for %" PRIu32 " seconds.", entry->cur_seconds);
     xTimerStart(entry->timer, 0);
 }
 
@@ -119,14 +148,22 @@ static bool is_insights_active(void)
     return wifi_connected && s_insights_data.enabled;
 }
 
+/* Returns true if wifi is connected, false otherwise */
+static bool is_wifi_connected(void)
+{
+    wifi_ap_record_t ap_info;
+    bool wifi_connected = esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK;
+    return wifi_connected;
+}
+
 /* This executes in the context of timer task.
  *
  * There is a dynamic logic to decide the next instance when the insights
  * data will be reported. Depending on whether data was sent or not during
  * the previous timeout, we double or halve the time period.
  * This ensures that data generally gets reported quick enough,
- * but if there's very frequent data being generated, it wont result
- * into too frquent publishes.
+ * but if there's very frequent data being generated, it won't result
+ * into too frequent publishes.
  * The period will keep changing between CLOUD_REPORTING_PERIOD_MIN_SEC and
  * CLOUD_REPORTING_PERIOD_MAX_SEC
  */
@@ -165,16 +202,17 @@ static esp_err_t esp_insights_unregister_periodic_handler(void)
 {
     if (s_periodic_insights_entry) {
         if (s_periodic_insights_entry->timer) {
+            ESP_LOGI(TAG, "Stopping the periodic timer");
+            if (xTimerIsTimerActive(s_periodic_insights_entry->timer) == pdTRUE) {
+                xTimerStop(s_periodic_insights_entry->timer, portMAX_DELAY);
+             }
             ESP_LOGI(TAG, "Deleting the periodic timer");
-            if (xTimerDelete(s_periodic_insights_entry->timer, 10) != pdPASS) {
-                ESP_LOGE(TAG, "Failed to delete the periodic timer");
-            }
+            xTimerDelete(s_periodic_insights_entry->timer, portMAX_DELAY);
+            s_periodic_insights_entry->timer = NULL;
         }
 
-        if (s_periodic_insights_entry) {
-            free(s_periodic_insights_entry);
-            s_periodic_insights_entry = NULL;
-        }
+        free(s_periodic_insights_entry);
+        s_periodic_insights_entry = NULL;
     }
 
     return ESP_OK;
@@ -229,6 +267,11 @@ static void data_send_timeout_cb(TimerHandle_t handle)
     if (s_insights_data.boot_msg_id > 0) {
         s_insights_data.boot_msg_id = -1;
     }
+#if INSIGHTS_CMD_RESP
+    if (s_insights_data.conf_msg_id > 0) {
+        s_insights_data.conf_msg_id = -1;
+    }
+#endif
     xSemaphoreGive(s_insights_data.data_lock);
 }
 
@@ -242,30 +285,45 @@ static void insights_event_handler(void* arg, esp_event_base_t event_base,
     }
     switch(event_id) {
         case INSIGHTS_EVENT_TRANSPORT_SEND_SUCCESS:
-#if INSIGHTS_DEBUG_ENABLED
-            ESP_LOGI(TAG, "Data send success, msg_id:%d.", data ? data->msg_id : 0);
-#endif
             if (data && data->msg_id) {
                 xSemaphoreTake(s_insights_data.data_lock, portMAX_DELAY);
-                if (xTimerIsTimerActive(s_insights_data.data_send_timer) == pdTRUE) {
-                    xTimerStop(s_insights_data.data_send_timer, portMAX_DELAY);
-                }
                 if (data->msg_id == s_insights_data.data_msg_id) {
-                    rtc_store_critical_data_release(s_insights_data.data_msg_len);
+#if INSIGHTS_DEBUG_ENABLED
+                    ESP_LOGI(TAG, "Data message send success, msg_id:%d.", data ? data->msg_id : 0);
+#endif
+                    esp_diag_data_store_critical_release(s_insights_data.data_msg_len);
                     s_insights_data.data_sent = true;
                     s_insights_data.data_send_inprogress = false;
+                    if (xTimerIsTimerActive(s_insights_data.data_send_timer) == pdTRUE) {
+                        xTimerStop(s_insights_data.data_send_timer, portMAX_DELAY);
+                    }
 #if SEND_INSIGHTS_META
                 } else if (s_insights_data.meta_msg_pending && data->msg_id == s_insights_data.meta_msg_id) {
+#if INSIGHTS_DEBUG_ENABLED
+                    ESP_LOGI(TAG, "Meta message send success, msg_id:%d.", data ? data->msg_id : 0);
+#endif
                     esp_insights_meta_nvs_crc_set(s_insights_data.meta_crc);
                     s_insights_data.meta_msg_pending = false;
                     s_insights_data.data_sent = true;
 #endif /* SEND_INSIGHTS_META */
                 } else if (s_insights_data.boot_msg_id > 0 && s_insights_data.boot_msg_id == data->msg_id) {
+#if INSIGHTS_DEBUG_ENABLED
+                    ESP_LOGI(TAG, "Boot message send success, msg_id:%d.", data ? data->msg_id : 0);
+#endif
 #if CONFIG_ESP_INSIGHTS_COREDUMP_ENABLE
                     esp_core_dump_image_erase();
 #endif // CONFIG_ESP_INSIGHTS_COREDUMP_ENABLE
                     s_insights_data.boot_msg_id = 0;
                 }
+#if INSIGHTS_CMD_RESP
+                else if (s_insights_data.conf_msg_id > 0 && s_insights_data.conf_msg_id == data->msg_id) {
+#if INSIGHTS_DEBUG_ENABLED
+                    ESP_LOGI(TAG, "Conf message send success, msg_id:%d.", data ? data->msg_id : 0);
+#endif
+                    s_insights_data.conf_msg_id = 0;
+                }
+#endif
+
                 xSemaphoreGive(s_insights_data.data_lock);
             }
             break;
@@ -278,6 +336,11 @@ static void insights_event_handler(void* arg, esp_event_base_t event_base,
             if (s_insights_data.boot_msg_id > 0 && data->msg_id == s_insights_data.boot_msg_id) {
                 s_insights_data.boot_msg_id = -1;
             }
+#if INSIGHTS_CMD_RESP
+            else if (s_insights_data.conf_msg_id > 0 && data->msg_id == s_insights_data.conf_msg_id) {
+                s_insights_data.conf_msg_id = -1;
+            }
+#endif
             xSemaphoreGive(s_insights_data.data_lock);
             break;
         default:
@@ -286,6 +349,7 @@ static void insights_event_handler(void* arg, esp_event_base_t event_base,
 }
 
 #if INSIGHTS_DEBUG_ENABLED
+#ifndef CONFIG_ESP_INSIGHTS_DEBUG_PRINT_JSON
 static void hex_dump(uint8_t *data, uint32_t len)
 {
     int index;
@@ -296,6 +360,16 @@ static void hex_dump(uint8_t *data, uint32_t len)
         printf("0x%02x ", s_insights_data.scratch_buf[index]);
     }
     printf("\n");
+}
+#endif
+
+static void insights_dbg_dump(uint8_t *data, uint32_t len)
+{
+#if CONFIG_ESP_INSIGHTS_DEBUG_PRINT_JSON
+    esp_insights_cbor_decode_dump((const uint8_t *) (s_insights_data.scratch_buf + 3), len - 3);
+#else
+    hex_dump(data, len);
+#endif
 }
 #endif /* INSIGHTS_DEBUG_ENABLED */
 
@@ -311,7 +385,7 @@ static void send_boottime_data(void)
     }
 #if INSIGHTS_DEBUG_ENABLED
     ESP_LOGI(TAG, "Sending boottime data of length: %d", len);
-    hex_dump(s_insights_data.scratch_buf, len);
+    insights_dbg_dump(s_insights_data.scratch_buf, len);
 #endif
     int msg_id = esp_insights_transport_data_send(s_insights_data.scratch_buf, len);
     s_insights_data.boot_msg_id = msg_id;
@@ -328,6 +402,14 @@ static void send_boottime_data(void)
     }
 }
 
+#if INSIGHTS_CMD_RESP
+static void send_insights_conf_meta(void);
+static void send_insights_config(void)
+{
+    send_insights_conf_meta();
+}
+#endif
+
 #if SEND_INSIGHTS_META
 /* Returns true if ESP Insights metadata CRC is changed */
 static bool insights_meta_changed(void)
@@ -339,7 +421,7 @@ static bool insights_meta_changed(void)
         /* crc found and matched, no need to send insights meta */
         return false;
     }
-    ESP_LOGI(TAG, "Insights metrics metadata changed");
+    ESP_LOGI(TAG, "Insights metadata changed");
     s_insights_data.meta_crc = meta_crc;
     return true;
 }
@@ -358,7 +440,7 @@ static void send_insights_meta(void)
     }
 #if INSIGHTS_DEBUG_ENABLED
     ESP_LOGI(TAG, "Insights meta data length %d", len);
-    hex_dump(s_insights_data.scratch_buf, len);
+    insights_dbg_dump(s_insights_data.scratch_buf, len);
 #endif
     int msg_id = esp_insights_transport_data_send(s_insights_data.scratch_buf, len);
     if (msg_id > 0) {
@@ -376,10 +458,39 @@ static void send_insights_meta(void)
 }
 #endif /* SEND_INSIGHTS_META */
 
+#if INSIGHTS_CMD_RESP
+static void send_insights_conf_meta(void)
+{
+    uint16_t len = 0;
+
+    memset(s_insights_data.scratch_buf, 0, INSIGHTS_DATA_MAX_SIZE);
+    len = esp_insights_encode_conf_meta(s_insights_data.scratch_buf, INSIGHTS_DATA_MAX_SIZE, s_insights_data.app_sha256);
+    if (len == 0) {
+#if INSIGHTS_DEBUG_ENABLED
+        ESP_LOGI(TAG, "No conf metadata to send");
+#endif
+        return;
+    }
+#if INSIGHTS_DEBUG_ENABLED
+    ESP_LOGI(TAG, "Insights conf meta data length %d", len);
+    insights_dbg_dump(s_insights_data.scratch_buf, len);
+#endif
+    int msg_id = esp_insights_transport_data_send(s_insights_data.scratch_buf, len);
+    if (msg_id > 0) {
+        xSemaphoreTake(s_insights_data.data_lock, portMAX_DELAY);
+        s_insights_data.conf_meta_msg_pending = true;
+        s_insights_data.conf_meta_msg_id = msg_id;
+        xSemaphoreGive(s_insights_data.data_lock);
+    } else if (msg_id == 0) { /* sent successfully */
+        s_insights_data.conf_meta_msg_pending = false;
+    }
+}
+#endif
+
 /* Consider 100 bytes are published and received on cloud but RMAKER_MQTT_EVENT_PUBLISHED
  * event is not received for 100 bytes. In a mean time 50 bytes are added to the buffer.
  * When the next time timer expires then old 100 bytes plus new 50 bytes will be published
- * and if RMAKER_MQTT_EVENT_PUBLISHED event is recieve for the new message then 150 bytes
+ * and if RMAKER_MQTT_EVENT_PUBLISHED event is receive for the new message then 150 bytes
  * will be removed from the buffers.
  *
  * In short, there is the possibility of data duplication, so cloud should be able to handle it.
@@ -400,21 +511,25 @@ static void send_insights_data(void)
     static uint32_t prev_log_write_fail_cnt = 0;
     if (s_insights_data.log_write_fail_cnt > prev_log_write_fail_cnt) {
         prev_log_write_fail_cnt = s_insights_data.log_write_fail_cnt;
+#ifdef CONFIG_ESP_INSIGHTS_META_VERSION_10
         esp_diag_variable_add_uint(KEY_LOG_WR_FAIL, prev_log_write_fail_cnt);
+#else
+        esp_diag_variable_report_uint(TAG_DIAG, KEY_LOG_WR_FAIL, prev_log_write_fail_cnt);
+#endif
     }
 #endif /* CONFIG_DIAG_ENABLE_VARIABLES */
 
     esp_insights_encode_data_begin(s_insights_data.scratch_buf, INSIGHTS_DATA_MAX_SIZE);
 
-    critical_data_size = rtc_store_critical_data_read(s_insights_data.read_buf, INSIGHTS_READ_BUF_SIZE);
+    critical_data_size = esp_diag_data_store_critical_read(s_insights_data.read_buf, INSIGHTS_READ_BUF_SIZE);
     if (critical_data_size > 0) {
         critical_consumed = esp_insights_encode_critical_data(s_insights_data.read_buf, critical_data_size);
     }
 
-    non_critical_data_size = rtc_store_non_critical_data_read(s_insights_data.read_buf, INSIGHTS_READ_BUF_SIZE);
+    non_critical_data_size = esp_diag_data_store_non_critical_read(s_insights_data.read_buf, INSIGHTS_READ_BUF_SIZE);
     if (non_critical_data_size > 0) {
         non_critical_consumed = esp_insights_encode_non_critical_data(s_insights_data.read_buf, non_critical_data_size);
-        rtc_store_non_critical_data_release(non_critical_consumed);
+        esp_diag_data_store_non_critical_release(non_critical_consumed);
     }
     len = esp_insights_encode_data_end(s_insights_data.scratch_buf);
     if (!critical_consumed && !non_critical_consumed) {
@@ -429,7 +544,7 @@ static void send_insights_data(void)
     }
 #if INSIGHTS_DEBUG_ENABLED
     ESP_LOGI(TAG, "Sending data of length: %d", len);
-    hex_dump(s_insights_data.scratch_buf, len);
+    insights_dbg_dump(s_insights_data.scratch_buf, len);
 #endif
     int msg_id = esp_insights_transport_data_send(s_insights_data.scratch_buf, len);
     if (msg_id > 0) {
@@ -440,7 +555,7 @@ static void send_insights_data(void)
         xSemaphoreGive(s_insights_data.data_lock);
         return;
     } else if (msg_id == 0) {
-        rtc_store_critical_data_release(critical_consumed);
+        esp_diag_data_store_critical_release(critical_consumed);
         s_insights_data.data_sent = true;
     } else {
 #if INSIGHTS_DEBUG_ENABLED
@@ -452,6 +567,13 @@ data_send_end:
     s_insights_data.data_send_inprogress = false;
     xSemaphoreGive(s_insights_data.data_lock);
 }
+
+#if INSIGHTS_CMD_RESP
+static void __insights_report_config_update(void *priv_data)
+{
+    send_insights_config();
+}
+#endif
 
 static void insights_periodic_handler(void *priv_data)
 {
@@ -471,17 +593,34 @@ static void insights_periodic_handler(void *priv_data)
 #if SEND_INSIGHTS_META
     if (insights_meta_changed()) {
         send_insights_meta();
+#if INSIGHTS_CMD_RESP
+        send_insights_conf_meta();
+#endif
     }
 #endif /* SEND_INSIGHTS_META */
+
+#if INSIGHTS_CMD_RESP
+    xSemaphoreTake(s_insights_data.data_lock, portMAX_DELAY);
+    if (s_insights_data.conf_msg_id == -1) {
+        xSemaphoreGive(s_insights_data.data_lock);
+        send_insights_config();
+    } else {
+        xSemaphoreGive(s_insights_data.data_lock);
+    }
+#endif
+    xSemaphoreTake(s_insights_data.data_lock, portMAX_DELAY);
     if (s_insights_data.boot_msg_id == -1) {
+        xSemaphoreGive(s_insights_data.data_lock);
         send_boottime_data();
+    } else {
+        xSemaphoreGive(s_insights_data.data_lock);
     }
     send_insights_data();
 }
 
 esp_err_t esp_insights_send_data(void)
 {
-    if (is_insights_active() == true) {
+    if (is_wifi_connected() == true) {
         ESP_LOGI(TAG, "Sending data to cloud");
         return esp_rmaker_work_queue_add_task(insights_periodic_handler, NULL);
     }
@@ -489,19 +628,36 @@ esp_err_t esp_insights_send_data(void)
     return ESP_FAIL;
 }
 
-static void rtc_store_event_handler(void* arg, esp_event_base_t event_base,
+#if INSIGHTS_CMD_RESP
+void esp_insights_report_config_update(void)
+{
+    s_insights_data.conf_msg_id = -1;
+    if (is_wifi_connected() == true) {
+        /* if wifi is connected, immediately send the report */
+        /* if not, this will be reported from periodic handler */
+        esp_rmaker_work_queue_add_task(__insights_report_config_update, NULL);
+    }
+}
+#else
+void esp_insights_report_config_update(void)
+{
+    ESP_LOGI(TAG, "Not reporting config when cmd_resp is not enabled");
+}
+#endif
+
+static void data_store_event_handler(void* arg, esp_event_base_t event_base,
                                     int32_t event_id, void* event_data)
 {
-    if (event_base != RTC_STORE_EVENT) {
+    if (event_base != ESP_DIAG_DATA_STORE_EVENT) {
         return;
     }
     switch(event_id) {
-        case RTC_STORE_EVENT_CRITICAL_DATA_LOW_MEM:
-        case RTC_STORE_EVENT_NON_CRITICAL_DATA_LOW_MEM:
+        case ESP_DIAG_DATA_STORE_EVENT_CRITICAL_DATA_LOW_MEM:
+        case ESP_DIAG_DATA_STORE_EVENT_NON_CRITICAL_DATA_LOW_MEM:
         {
 #if INSIGHTS_DEBUG_ENABLED
-            ESP_LOGI(TAG, "RTC_STORE_EVENT_%sCRITICAL_DATA_LOW_MEM",
-                    event_id == RTC_STORE_EVENT_CRITICAL_DATA_LOW_MEM ? "" : "NON_");
+            ESP_LOGI(TAG, "ESP_DIAG_DATA_STORE_EVENT_%sCRITICAL_DATA_LOW_MEM",
+                    event_id == ESP_DIAG_DATA_STORE_EVENT_CRITICAL_DATA_LOW_MEM ? "" : "NON_");
 #endif
             if (is_insights_active() == true) {
                 esp_rmaker_work_queue_add_task(insights_periodic_handler, NULL);
@@ -509,14 +665,14 @@ static void rtc_store_event_handler(void* arg, esp_event_base_t event_base,
             break;
         }
 
-        case RTC_STORE_EVENT_CRITICAL_DATA_WRITE_FAIL:
+        case ESP_DIAG_DATA_STORE_EVENT_CRITICAL_DATA_WRITE_FAIL:
             s_insights_data.log_write_fail_cnt++;
 #if INSIGHTS_DEBUG_ENABLED
-            ESP_LOGI(TAG, "Log write fail count: %"PRIu32, s_insights_data.log_write_fail_cnt);
+            ESP_LOGI(TAG, "Log write fail count: %" PRIu32, s_insights_data.log_write_fail_cnt);
 #endif
             break;
 
-        case RTC_STORE_EVENT_NON_CRITICAL_DATA_WRITE_FAIL:
+        case ESP_DIAG_DATA_STORE_EVENT_NON_CRITICAL_DATA_WRITE_FAIL:
 #if INSIGHTS_DEBUG_ENABLED
             ESP_LOGI(TAG, "Non critical data write failed");
 #endif
@@ -529,10 +685,10 @@ static void rtc_store_event_handler(void* arg, esp_event_base_t event_base,
 
 static esp_err_t log_write_cb(void *data, size_t len, void *priv_data)
 {
-    esp_err_t ret_val = rtc_store_critical_data_write(data, len);
+    esp_err_t ret_val = esp_diag_data_store_critical_write(data, len);
 #if INSIGHTS_DEBUG_ENABLED
     if (ret_val != ESP_OK) {
-        ESP_LOGI(TAG, "rtc_store_critical_data_write failed len %d, err 0x%04x", len, ret_val);
+        ESP_LOGI(TAG, "esp_diag_data_store_critical_write failed len %d, err 0x%04x", len, ret_val);
     }
 #endif
     return ret_val;
@@ -541,10 +697,10 @@ static esp_err_t log_write_cb(void *data, size_t len, void *priv_data)
 #if CONFIG_DIAG_ENABLE_METRICS
 static esp_err_t metrics_write_cb(const char *group, void *data, size_t len, void *cb_arg)
 {
-    esp_err_t ret_val = rtc_store_non_critical_data_write(group, data, len);
+    esp_err_t ret_val = esp_diag_data_store_non_critical_write(group, data, len);
 #if INSIGHTS_DEBUG_ENABLED
     if (ret_val != ESP_OK) {
-        ESP_LOGI(TAG, "rtc_store_non_critical_data_write failed group %s, len %d, err 0x%04x", group, len, ret_val);
+        ESP_LOGI(TAG, "esp_diag_data_store_non_critical_write failed group %s, len %d, err 0x%04x", group, len, ret_val);
     }
 #endif
     return ret_val;
@@ -591,7 +747,7 @@ static void metrics_deinit(void)
 #if CONFIG_DIAG_ENABLE_VARIABLES
 static esp_err_t variables_write_cb(const char *group, void *data, size_t len, void *cb_arg)
 {
-    return rtc_store_non_critical_data_write(group, data, len);
+    return esp_diag_data_store_non_critical_write(group, data, len);
 }
 
 static void variables_init(void)
@@ -609,7 +765,7 @@ static void variables_init(void)
             ESP_LOGW(TAG, "Failed to initialize network variables");
         }
 #endif /* CONFIG_DIAG_ENABLE_NETWORK_VARIABLES */
-        esp_diag_variable_register("diag", KEY_LOG_WR_FAIL, "Log write fail count", "Diagnostics.Log", ESP_DIAG_DATA_TYPE_UINT);
+        esp_diag_variable_register(TAG_DIAG, KEY_LOG_WR_FAIL, "Log write fail count", "Diagnostics.Log", ESP_DIAG_DATA_TYPE_UINT);
         return;
     }
     ESP_LOGE(TAG, "Failed to initialize param-values.");
@@ -624,21 +780,10 @@ static void variables_deinit(void)
 }
 #endif /* CONFIG_DIAG_ENABLE_VARIABLES */
 
-void esp_insights_disable(void)
+static void esp_insights_disable_internal(void *priv_data)
 {
-    s_insights_data.enabled = false;
+    (void) priv_data;
 
-    esp_insights_unregister_periodic_handler();
-#ifdef CONFIG_DIAG_ENABLE_VARIABLES
-    variables_deinit();
-#endif
-#ifdef CONFIG_DIAG_ENABLE_METRICS
-    metrics_deinit();
-#endif
-    esp_diag_log_hook_disable(ESP_DIAG_LOG_TYPE_ERROR | ESP_DIAG_LOG_TYPE_WARNING | ESP_DIAG_LOG_TYPE_EVENT);
-    rtc_store_deinit();
-    esp_event_handler_unregister(INSIGHTS_EVENT, ESP_EVENT_ANY_ID, insights_event_handler);
-    esp_event_handler_unregister(RTC_STORE_EVENT, ESP_EVENT_ANY_ID, rtc_store_event_handler);
     if (s_insights_data.data_lock) {
         vSemaphoreDelete(s_insights_data.data_lock);
         s_insights_data.data_lock = NULL;
@@ -655,6 +800,32 @@ void esp_insights_disable(void)
         free(s_insights_data.node_id);
         s_insights_data.node_id = NULL;
     }
+    ESP_LOGI(TAG, "Deinit done");
+}
+
+void esp_insights_disable(void)
+{
+    if (!s_insights_data.enabled) {
+        ESP_LOGI(TAG, "Insights is already disabled");
+        return;
+    }
+    s_insights_data.enabled = false;
+
+    esp_insights_unregister_periodic_handler();
+#ifdef CONFIG_DIAG_ENABLE_VARIABLES
+    variables_deinit();
+#endif
+#ifdef CONFIG_DIAG_ENABLE_METRICS
+    metrics_deinit();
+#endif
+    esp_diag_log_hook_disable(ESP_DIAG_LOG_TYPE_ERROR | ESP_DIAG_LOG_TYPE_WARNING | ESP_DIAG_LOG_TYPE_EVENT);
+    esp_diag_data_store_deinit();
+    esp_event_handler_unregister(INSIGHTS_EVENT, ESP_EVENT_ANY_ID, insights_event_handler);
+    esp_event_handler_unregister(ESP_DIAG_DATA_STORE_EVENT, ESP_EVENT_ANY_ID, data_store_event_handler);
+
+    /* Let the existing Insights work to complete and then delete the semaphores */
+    ESP_LOGI(TAG, "Adding task to delete the semaphores");
+    esp_rmaker_work_queue_add_task(esp_insights_disable_internal, NULL);
 }
 
 void esp_insights_deinit(void)
@@ -705,6 +876,37 @@ const char *esp_insights_get_node_id(void)
     return s_insights_data.node_id;
 }
 
+static esp_err_t esp_insights_read_diag_data_store_crc_from_nvs(uint32_t *crc)
+{
+    if (!crc) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(INSIGHTS_NVS_NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_get_u32(handle, DIAG_DATA_STORE_CRC_KEY, crc);
+    nvs_close(handle);
+    return err;
+}
+
+static esp_err_t esp_insights_set_rtc_crc_in_nvs(uint32_t crc)
+{
+    if (!crc) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(INSIGHTS_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+err = nvs_set_u32(handle, DIAG_DATA_STORE_CRC_KEY, crc);
+    nvs_commit(handle);
+    nvs_close(handle);
+    return err;
+}
+
 esp_err_t esp_insights_enable(esp_insights_config_t *config)
 {
     esp_err_t err = ESP_OK;
@@ -752,22 +954,34 @@ esp_err_t esp_insights_enable(esp_insights_config_t *config)
         ESP_LOGE(TAG, "Failed to get device info");
         goto enable_err;
     }
-    memcpy(s_insights_data.app_sha256, device_info.app_elf_sha256, sizeof(s_insights_data.app_sha256));
+    memcpy((uint8_t *) s_insights_data.app_sha256, (uint8_t *) device_info.app_elf_sha256, sizeof(s_insights_data.app_sha256));
     err = esp_event_handler_register(INSIGHTS_EVENT, ESP_EVENT_ANY_ID, insights_event_handler, NULL);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to register event handler for INSIGHTS_EVENTS");
         goto enable_err;
     }
-    /* Register event handler for rtc store events */
-    err = esp_event_handler_register(RTC_STORE_EVENT, ESP_EVENT_ANY_ID, rtc_store_event_handler, NULL);
+    /* Register event handler for data store events */
+    err = esp_event_handler_register(ESP_DIAG_DATA_STORE_EVENT, ESP_EVENT_ANY_ID, data_store_event_handler, NULL);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to register event handler for RTC_STORE_EVENT");
+        ESP_LOGE(TAG, "Failed to register event handler for DIAG_DATA_STORE_EVENT");
         goto enable_err;
     }
-    err = rtc_store_init();
+    err = esp_diag_data_store_init();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to initialise RTC store.");
         goto enable_err;
+    }
+    uint32_t new_crc, previous_crc;
+    new_crc = esp_diag_data_store_get_crc();
+    new_crc = esp_crc32_le(esp_diag_data_size_get_crc(), (const unsigned char *)&new_crc, sizeof(new_crc));
+    err = esp_insights_read_diag_data_store_crc_from_nvs(&previous_crc);
+    if ((err != ESP_OK) || (new_crc != previous_crc)) {
+        ESP_LOGI(TAG, "RTC Store configuration changed. Discarding previous data from RTC buffers");
+        esp_diag_data_discard_data();
+        err = esp_insights_set_rtc_crc_in_nvs(new_crc);
+        if (err != ESP_OK) {
+            ESP_LOGI(TAG, "Failed to set RTC Store CRC in nvs.");
+        }
     }
     esp_diag_log_config_t log_config = {
         .write_cb = log_write_cb,
@@ -788,6 +1002,9 @@ esp_err_t esp_insights_enable(esp_insights_config_t *config)
 #endif /* CONFIG_DIAG_ENABLE_VARIABLES */
 
     s_insights_data.boot_msg_id = -1;
+#if INSIGHTS_CMD_RESP
+    s_insights_data.conf_msg_id = -1;
+#endif
     s_insights_data.data_send_timer = xTimerCreate("data_send_timer", CLOUD_REPORTING_TIMEOUT_TICKS,
                                                    pdFALSE, NULL, data_send_timeout_cb);
     if (!s_insights_data.data_send_timer) {
@@ -863,6 +1080,11 @@ esp_err_t esp_insights_init(esp_insights_config_t *config)
     }
 
     s_insights_data.init_done = true;
+
+    err = esp_insights_cmd_resp_init() || esp_insights_cmd_resp_enable();
+    if (err != ESP_OK) { /* device can keep working nevertheless */
+        ESP_LOGE(TAG, "Failed to enable insights_cmd_resp");
+    }
     return ESP_OK;
 init_err:
     if (s_insights_data.node_id) {

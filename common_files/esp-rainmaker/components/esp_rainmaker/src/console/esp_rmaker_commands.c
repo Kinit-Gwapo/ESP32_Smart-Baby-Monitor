@@ -1,292 +1,34 @@
-// Copyright 2020 Espressif Systems (Shanghai) PTE LTD
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+/*
+ * SPDX-FileCopyrightText: 2020-2025 Espressif Systems (Shanghai) PTE LTD
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
 
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <inttypes.h>
-#include <ctype.h>
-#include <nvs_flash.h>
 #include <esp_log.h>
 #include <esp_wifi.h>
 #include <esp_console.h>
-#include <esp_system.h>
-#include <argtable3/argtable3.h>
-#include <esp_heap_caps.h>
-#include <esp_rmaker_utils.h>
-#ifdef CONFIG_HEAP_TRACING
-#include <esp_heap_trace.h>
-#endif
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
-#include <esp_timer.h>
-#include <lwip/sockets.h>
-#include <wifi_provisioning/manager.h>
-
+#include <esp_partition.h>
 #include <esp_rmaker_core.h>
 #include <esp_rmaker_user_mapping.h>
 #include <esp_rmaker_utils.h>
 #include <esp_rmaker_cmd_resp.h>
+#include <esp_rmaker_internal.h>
+#include <network_provisioning/manager.h>
+#include <sdkconfig.h>
 
-#include <esp_rmaker_console_internal.h>
+#ifdef CONFIG_ESP_RMAKER_ON_NETWORK_CHAL_RESP_ENABLE
+#include <esp_rmaker_on_network_chal_resp.h>
+#endif
+
+/* Include internal header to access device structure */
+#include "esp_rmaker_internal.h"
 
 static const char *TAG = "esp_rmaker_commands";
 
-static int up_time_cli_handler(int argc, char *argv[])
-{
-    printf("%s: Uptime of the device: %lld milliseconds\n", TAG, esp_timer_get_time() / 1000);
-    return 0;
-}
-
-static int task_dump_cli_handler(int argc, char *argv[])
-{
-#ifndef CONFIG_FREERTOS_USE_TRACE_FACILITY
-    printf("%s: To use this utility enable: Component config --> FreeRTOS --> Enable FreeRTOS trace facility\n", TAG);
-#else
-    int num_of_tasks = uxTaskGetNumberOfTasks();
-    TaskStatus_t *task_array = MEM_CALLOC_EXTRAM(num_of_tasks, sizeof(TaskStatus_t));
-    if (!task_array) {
-        ESP_LOGE(TAG, "Memory allocation for task list failed.");
-        return -1;
-    }
-    num_of_tasks = uxTaskGetSystemState(task_array, num_of_tasks, NULL);
-    printf("%s: \tName\tNumber\tPriority\tStackWaterMark\n", TAG);
-    for (int i = 0; i < num_of_tasks; i++) {
-        printf("%16s\t%d\t%d\t%"PRIu32"\n",
-               task_array[i].pcTaskName,
-               task_array[i].xTaskNumber,
-               task_array[i].uxCurrentPriority,
-               task_array[i].usStackHighWaterMark);
-    }
-    free(task_array);
-#endif
-    return 0;
-}
-
-static int cpu_dump_cli_handler(int argc, char *argv[])
-{
-#ifndef CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-    printf("%s: To use this utility enable: Component config --> FreeRTOS --> Enable FreeRTOS to collect run time stats\n", TAG);
-#else
-    char *buf = MEM_CALLOC_EXTRAM(1, 2 * 1024);
-    if (!buf) {
-        ESP_LOGE(TAG, "Memory allocation for cpu dump failed.");
-        return -1;
-    }
-    vTaskGetRunTimeStats(buf);
-    printf("%s: Run Time Stats:\n%s\n", TAG, buf);
-    free(buf);
-#endif
-    return 0;
-}
-
-static int mem_dump_cli_handler(int argc, char *argv[])
-{
-    printf("\tDescription\tInternal\tSPIRAM\n");
-    printf("Current Free Memory\t%d\t\t%d\n",
-           heap_caps_get_free_size(MALLOC_CAP_8BIT) - heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-           heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-    printf("Largest Free Block\t%d\t\t%d\n",
-           heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
-           heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
-    printf("Min. Ever Free Size\t%d\t\t%d\n",
-           heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL),
-           heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
-    return 0;
-}
-
-static int sock_dump_cli_handler(int argc, char *argv[])
-{
-    int i, ret, used_sockets = 0;
-
-    struct sockaddr_in local_sock, peer_sock;
-    socklen_t local_sock_len = sizeof(struct sockaddr_in), peer_sock_len = sizeof(struct sockaddr_in);
-    char local_ip_addr[16], peer_ip_addr[16];
-    unsigned int local_port, peer_port;
-
-    int sock_type;
-    socklen_t sock_type_len;
-
-#define TOTAL_NUM_SOCKETS MEMP_NUM_NETCONN
-    printf("sock_fd\tprotocol\tlocal_addr\t\tpeer_addr\n");
-    for (i = LWIP_SOCKET_OFFSET; i < LWIP_SOCKET_OFFSET + TOTAL_NUM_SOCKETS; i++) {
-        memset(&local_sock, 0, sizeof(struct sockaddr_in));
-        memset(&peer_sock, 0, sizeof(struct sockaddr_in));
-        local_sock_len = sizeof(struct sockaddr);
-        peer_sock_len = sizeof(struct sockaddr);
-        memset(local_ip_addr, 0, sizeof(local_ip_addr));
-        memset(peer_ip_addr, 0, sizeof(peer_ip_addr));
-        local_port = 0;
-        peer_port = 0;
-        sock_type = 0;
-        sock_type_len = sizeof(int);
-
-        ret = getsockname(i, (struct sockaddr *)&local_sock, &local_sock_len);
-        if (ret >= 0) {
-            used_sockets++;
-            inet_ntop(AF_INET, &local_sock.sin_addr, local_ip_addr, sizeof(local_ip_addr));
-            local_port = ntohs(local_sock.sin_port);
-            getsockopt(i, SOL_SOCKET, SO_TYPE, &sock_type, &sock_type_len);
-            printf("%d\t%d:%s\t%16s:%d", i, sock_type, sock_type == SOCK_STREAM ? "tcp" : sock_type == SOCK_DGRAM ? "udp" : "raw", local_ip_addr, local_port);
-
-            ret = getpeername(i, (struct sockaddr *)&peer_sock, &peer_sock_len);
-            if (ret >= 0) {
-                inet_ntop(AF_INET, &peer_sock.sin_addr, peer_ip_addr, sizeof(peer_ip_addr));
-                peer_port = ntohs(peer_sock.sin_port);
-                printf("\t%16s:%d", peer_ip_addr, peer_port);
-            }
-            printf("\n");
-        }
-    }
-    printf("Remaining sockets: %d\n", TOTAL_NUM_SOCKETS - used_sockets);
-    return 0;
-}
-
-#ifdef CONFIG_HEAP_TRACING
-static int heap_trace_records;
-static heap_trace_record_t *heap_trace_records_buf;
-static int cli_heap_trace_start()
-{
-    if (!heap_trace_records_buf) {
-        heap_trace_records_buf = MEM_CALLOC_EXTRAM(heap_trace_records * sizeof(heap_trace_record_t));
-        if (!heap_trace_records_buf) {
-            printf("%s: Failed to allocate records buffer\n", TAG);
-            return -1;
-        }
-        if (heap_trace_init_standalone(heap_trace_records_buf, heap_trace_records) != ESP_OK) {
-            printf("%s: Failed to initialise tracing\n", TAG);
-            goto error1;
-        }
-    }
-    if (heap_trace_start(HEAP_TRACE_LEAKS) != ESP_OK) {
-        printf("%s: Failed to start heap trace\n", TAG);
-        goto error2;
-    }
-    return 0;
-error2:
-    heap_trace_init_standalone(NULL, 0);
-error1:
-    free(heap_trace_records_buf);
-    heap_trace_records_buf = NULL;
-    return -1;
-}
-
-static int cli_heap_trace_stop()
-{
-    if (!heap_trace_records_buf) {
-        printf("%s: Tracing not started?\n", TAG);
-        return 0;
-    }
-    heap_trace_stop();
-    heap_trace_dump();
-    heap_trace_init_standalone(NULL, 0);
-    free(heap_trace_records_buf);
-    heap_trace_records_buf = NULL;
-    return 0;
-}
-#endif
-
-static int heap_trace_cli_handler(int argc, char *argv[])
-{
-    int ret = 0;
-#ifndef CONFIG_HEAP_TRACING
-    printf("%s: To use this utility enable: Component config --> Heap memory debugging --> Enable heap tracing\n", TAG);
-#else
-    if (argc < 2) {
-        printf("%s: Incorrect arguments\n", TAG);
-        return -1;
-    }
-    if (strcmp(argv[1], "start") == 0) {
-#define DEFAULT_HEAP_TRACE_RECORDS 200
-        if (argc != 3) {
-            heap_trace_records = DEFAULT_HEAP_TRACE_RECORDS;
-        } else {
-            heap_trace_records = atoi(argv[2]);
-        }
-        printf("%s: Using a buffer to trace %d records\n", TAG, heap_trace_records);
-        ret = cli_heap_trace_start();
-    } else if (strcmp(argv[1], "stop") == 0) {
-        ret = cli_heap_trace_stop();
-    } else {
-        printf("%s: Invalid argument:%s:\n", TAG, argv[1]);
-        ret = -1;
-    }
-#endif
-    return ret;
-}
-
-static int register_generic_debug_commands()
-{
-    const esp_console_cmd_t debug_commands[] = {
-        {
-            .command = "up-time",
-            .help = "Get the device up time in milliseconds.",
-            .func = up_time_cli_handler,
-        },
-        {
-            .command = "mem-dump",
-            .help = "Get the available memory.",
-            .func = mem_dump_cli_handler,
-        },
-        {
-            .command = "task-dump",
-            .help = "Get the list of all the running tasks.",
-            .func = task_dump_cli_handler,
-        },
-        {
-            .command = "cpu-dump",
-            .help = "Get the CPU utilisation by all the runninng tasks.",
-            .func = cpu_dump_cli_handler,
-        },
-        {
-            .command = "sock-dump",
-            .help = "Get the list of all the active sockets.",
-            .func = sock_dump_cli_handler,
-        },
-        {
-            .command = "heap-trace",
-            .help = "Start or stop heap tracing. Usage: heap-trace <start|stop> <bufer_size>",
-            .func = heap_trace_cli_handler,
-        },
-    };
-
-    int cmds_num = sizeof(debug_commands) / sizeof(esp_console_cmd_t);
-    int i;
-    for (i = 0; i < cmds_num; i++) {
-        ESP_LOGI(TAG, "Registering command: %s", debug_commands[i].command);
-        esp_console_cmd_register(&debug_commands[i]);
-    }
-    return 0;
-}
-
-static int reset_to_factory_handler(int argc, char** argv)
-{
-    printf("%s: Resetting to Factory Defaults...\n", TAG);
-    nvs_flash_erase();
-    esp_restart();
-    return ESP_OK;
-}
-
-static void register_reset_to_factory()
-{
-    const esp_console_cmd_t cmd = {
-        .command = "reset-to-factory",
-        .help = "Reset the board to factory defaults",
-        .func = &reset_to_factory_handler,
-    };
-    ESP_LOGI(TAG, "Registering command: %s", cmd.command);
-    esp_console_cmd_register(&cmd);
-}
 
 static int user_node_mapping_handler(int argc, char** argv)
 {
@@ -331,6 +73,7 @@ static void register_get_node_id()
 
 static int wifi_prov_handler(int argc, char** argv)
 {
+#ifdef CONFIG_ESP_RMAKER_NETWORK_OVER_WIFI
     if (argc < 2) {
         printf("%s: Invalid Usage.\n", TAG);
         return ESP_ERR_INVALID_ARG;
@@ -341,8 +84,39 @@ static int wifi_prov_handler(int argc, char** argv)
     if (argc == 3) {
         memcpy(wifi_config.sta.password, argv[2], strlen(argv[2]));
     }
-    wifi_prov_mgr_configure_sta(&wifi_config);
+
+    /* If device is still provisioning, use  network_prov_mgr_configure_wifi_sta/wifi_prov_mgr_configure_sta */
+    bool provisioned = false;
+    network_prov_mgr_is_wifi_provisioned(&provisioned);
+    if (!provisioned) { // provisioning in progress
+        network_prov_mgr_configure_wifi_sta(&wifi_config);
+        return ESP_OK;
+    }
+
+    /* If already provisioned, just set the new credentials */
+    /* Stop the Wi-Fi */
+    if (esp_wifi_stop() != ESP_OK) {
+        printf("%s: Failed to stop wifi\n", TAG);
+    }
+    /* Configure Wi-Fi station with provided host credentials */
+    if (esp_wifi_set_config(WIFI_IF_STA, &wifi_config) != ESP_OK) {
+        printf("%s: Failed to set WiFi configuration\n", TAG);
+        return ESP_FAIL;
+    }
+    /* (Re)Start Wi-Fi */
+    if (esp_wifi_start() != ESP_OK) {
+        printf("%s: Failed to start WiFi\n", TAG);
+        return ESP_FAIL;
+    }
+    /* Connect to AP */
+    if (esp_wifi_connect() != ESP_OK) {
+        printf("%s: Failed to connect WiFi\n", TAG);
+        return ESP_FAIL;
+    }
     return ESP_OK;
+#else
+    return ESP_ERR_NOT_SUPPORTED;
+#endif /* CONFIG_ESP_RMAKER_NETWORK_OVER_WIFI */
 }
 
 static void register_wifi_prov()
@@ -355,56 +129,7 @@ static void register_wifi_prov()
     ESP_LOGI(TAG, "Registering command: %s", cmd.command);
     esp_console_cmd_register(&cmd);
 }
-
-static int local_time_cli_handler(int argc, char *argv[])
-{
-    char local_time[64];
-    if (esp_rmaker_get_local_time_str(local_time, sizeof(local_time)) == ESP_OK) {
-        printf("%s: Current local time: %s\n", TAG, local_time);
-    } else {
-        printf("%s: Current local time (truncated): %s\n", TAG, local_time);
-    }
-    return ESP_OK;
-}
-
-static int tz_set_cli_handler(int argc, char *argv[])
-{
-    if (argc < 2) {
-        printf("%s: Invalid Usage.\n", TAG);
-        return ESP_ERR_INVALID_ARG;
-    }
-    if (strcmp(argv[1], "posix") == 0) {
-        if (argv[2]) {
-            esp_rmaker_time_set_timezone_posix(argv[2]);
-        } else {
-            printf("%s: Invalid Usage.\n", TAG);
-            return ESP_ERR_INVALID_ARG;
-        }
-    } else {
-        esp_rmaker_time_set_timezone(argv[1]);
-    }
-    return ESP_OK;
-}
-
-static void register_time_commands()
-{
-    const esp_console_cmd_t local_time_cmd = {
-        .command = "local-time",
-        .help = "Get the local time of device.",
-        .func = &local_time_cli_handler,
-    };
-    ESP_LOGI(TAG, "Registering command: %s", local_time_cmd.command);
-    esp_console_cmd_register(&local_time_cmd);
-
-    const esp_console_cmd_t tz_set_cmd = {
-        .command = "tz-set",
-        .help = "Set Timezone. Usage: tz-set [posix] <tz_string>.",
-        .func = &tz_set_cli_handler,
-    };
-    ESP_LOGI(TAG, "Registering command: %s", tz_set_cmd.command);
-    esp_console_cmd_register(&tz_set_cmd);
-}
-
+#ifdef CONFIG_ESP_RMAKER_CMD_RESP_ENABLE
 static int cmd_resp_cli_handler(int argc, char *argv[])
 {
     if (argc != 5) {
@@ -428,15 +153,561 @@ static void register_cmd_resp_command()
     ESP_LOGI(TAG, "Registering command: %s", cmd_resp_cmd.command);
     esp_console_cmd_register(&cmd_resp_cmd);
 }
+#endif
 
-
-void register_commands()
+static int sign_data_command(int argc, char *argv[])
 {
-    register_generic_debug_commands();
-    register_reset_to_factory();
+    if (argc != 2) {
+        printf("Usage: sign-data <data>\n");
+        return -1;
+    }
+    char *data = (char *)argv[1];
+    size_t outlen = 0;
+    char *response = NULL;
+    esp_err_t err = esp_rmaker_node_auth_sign_msg((const void *)data, strlen(data), (void **)&response, &outlen);
+    if(err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to sign message");
+        return -1;
+    }
+    ESP_LOGI(TAG, "hex signature(len %d): %s", outlen, response);
+    free(response);
+    return 0;
+}
+
+static void register_sign_data_command()
+{
+    const esp_console_cmd_t cmd = {
+        .command = "sign-data",
+        .help = "sends some data and expects a rsa signed response",
+        .func = &sign_data_command,
+    };
+    ESP_LOGI(TAG, "Registering command: %s", cmd.command);
+    esp_console_cmd_register(&cmd);
+}
+
+#ifdef CONFIG_ESP_RMAKER_CONSOLE_PARAM_CMDS_ENABLE
+static int set_param_handler(int argc, char** argv)
+{
+    if (argc != 4) {
+        printf("%s: Invalid Usage.\n", TAG);
+        printf("Usage: set-param <device_name> <param_name> <value>\n");
+        printf("  Note: This command invokes device callbacks (simulates real parameter changes)\n");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const char *device_name = argv[1];
+    const char *param_name = argv[2];
+    const char *value_str_raw = argv[3];
+
+    /* Strip surrounding quotes if present */
+    char *value_str = strdup(value_str_raw);
+    if (!value_str) {
+        printf("%s: Failed to process value string\n", TAG);
+        return ESP_ERR_NO_MEM;
+    }
+
+    // Get the device handle
+    esp_rmaker_device_t *device = esp_rmaker_node_get_device_by_name(esp_rmaker_get_node(), device_name);
+    if (!device) {
+        printf("%s: Device %s not found\n", TAG, device_name);
+        free(value_str);
+        return ESP_FAIL;
+    }
+
+    // Get the parameter handle
+    esp_rmaker_param_t *param = esp_rmaker_device_get_param_by_name(device, param_name);
+    if (!param) {
+        printf("%s: Parameter %s not found in device %s\n", TAG, param_name, device_name);
+        free(value_str);
+        return ESP_FAIL;
+    }
+
+    // Get current value to determine type
+    esp_rmaker_param_val_t *val = esp_rmaker_param_get_val(param);
+    if (!val) {
+        printf("%s: Failed to get parameter value\n", TAG);
+        free(value_str);
+        return ESP_FAIL;
+    }
+
+
+    // Update value based on type
+    esp_rmaker_param_val_t new_val;
+    new_val.type = val->type;
+
+    switch(val->type) {
+        case RMAKER_VAL_TYPE_BOOLEAN:
+            new_val.val.b = (strcmp(value_str, "true") == 0 || strcmp(value_str, "1") == 0);
+            break;
+        case RMAKER_VAL_TYPE_INTEGER:
+            new_val.val.i = atoi(value_str);
+            break;
+        case RMAKER_VAL_TYPE_FLOAT:
+            new_val.val.f = atof(value_str);
+            break;
+        case RMAKER_VAL_TYPE_STRING:
+            new_val.val.s = strdup(value_str);  // Create a copy to avoid lifetime issues
+            if (!new_val.val.s) {
+                printf("%s: Failed to allocate memory for string value\n", TAG);
+                free(value_str);
+                return ESP_FAIL;
+            }
+            break;
+        case RMAKER_VAL_TYPE_OBJECT:
+            new_val.val.s = strdup(value_str);  // JSON objects are stored as strings
+            if (!new_val.val.s) {
+                printf("%s: Failed to allocate memory for object value\n", TAG);
+                free(value_str);
+                return ESP_FAIL;
+            }
+            break;
+        case RMAKER_VAL_TYPE_ARRAY:
+            new_val.val.s = strdup(value_str);  // JSON arrays are stored as strings
+            if (!new_val.val.s) {
+                printf("%s: Failed to allocate memory for array value\n", TAG);
+                free(value_str);
+                return ESP_FAIL;
+            }
+            break;
+        default:
+            printf("%s: Unsupported value type\n", TAG);
+            free(value_str);
+            return ESP_FAIL;
+    }
+
+    esp_err_t err = ESP_OK;
+
+    /* Create JSON for esp_rmaker_handle_set_params to invoke callbacks */
+    char json_str[1024];  /* Increased buffer size for complex JSON */
+    int json_len = 0;
+
+    switch(val->type) {
+            case RMAKER_VAL_TYPE_BOOLEAN:
+                json_len = snprintf(json_str, sizeof(json_str), "{\"%s\":{\"%s\":%s}}",
+                                  device_name, param_name, new_val.val.b ? "true" : "false");
+                break;
+            case RMAKER_VAL_TYPE_INTEGER:
+                json_len = snprintf(json_str, sizeof(json_str), "{\"%s\":{\"%s\":%d}}",
+                                  device_name, param_name, new_val.val.i);
+                break;
+            case RMAKER_VAL_TYPE_FLOAT:
+                json_len = snprintf(json_str, sizeof(json_str), "{\"%s\":{\"%s\":%f}}",
+                                  device_name, param_name, new_val.val.f);
+                break;
+            case RMAKER_VAL_TYPE_STRING:
+                json_len = snprintf(json_str, sizeof(json_str), "{\"%s\":{\"%s\":\"%s\"}}",
+                                  device_name, param_name, new_val.val.s);
+                break;
+            case RMAKER_VAL_TYPE_OBJECT:
+                /* JSON objects are embedded directly without quotes */
+                json_len = snprintf(json_str, sizeof(json_str), "{\"%s\":{\"%s\":%s}}",
+                                  device_name, param_name, new_val.val.s);
+                break;
+            case RMAKER_VAL_TYPE_ARRAY:
+                /* JSON arrays are embedded directly without quotes */
+                json_len = snprintf(json_str, sizeof(json_str), "{\"%s\":{\"%s\":%s}}",
+                                  device_name, param_name, new_val.val.s);
+                break;
+            default:
+                printf("%s: Unsupported value type for callback\n", TAG);
+                /* Fall back to direct update */
+                err = esp_rmaker_param_update_and_report(param, new_val);
+                break;
+        }
+
+    if (json_len > 0 && json_len < sizeof(json_str)) {
+        /* Use the standard parameter handling function to invoke callbacks */
+        err = esp_rmaker_handle_set_params(json_str, json_len, ESP_RMAKER_REQ_SRC_FIRMWARE);
+        if (err == ESP_OK) {
+            printf("%s: Successfully set %s.%s with callback\n", TAG, device_name, param_name);
+        } else {
+            printf("%s: Callback failed for %s.%s\n", TAG, device_name, param_name);
+        }
+    } else {
+        printf("%s: Failed to create JSON for callback (len=%d, max=%zu)\n", TAG, json_len, sizeof(json_str));
+        err = ESP_FAIL;
+    }
+
+    /* Free allocated string memory if it was a string, object, or array type */
+    if ((val->type == RMAKER_VAL_TYPE_STRING || val->type == RMAKER_VAL_TYPE_OBJECT || val->type == RMAKER_VAL_TYPE_ARRAY) && new_val.val.s) {
+        free(new_val.val.s);
+    }
+
+    if (err != ESP_OK) {
+        printf("%s: Failed to update parameter value\n", TAG);
+        free(value_str);
+        return err;
+    }
+
+    printf("%s: Successfully set %s.%s to %s\n", TAG, device_name, param_name, value_str);
+
+    /* Free the processed value string */
+    free(value_str);
+    return ESP_OK;
+}
+
+static int update_param_handler(int argc, char** argv)
+{
+    if (argc != 4) {
+        printf("%s: Invalid Usage.\n", TAG);
+        printf("Usage: update-param <device_name> <param_name> <value>\n");
+        printf("  Note: This command only updates the value without invoking callbacks\n");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const char *device_name = argv[1];
+    const char *param_name = argv[2];
+    const char *value_str_raw = argv[3];
+
+    /* Strip surrounding quotes if present */
+    char *value_str = strdup(value_str_raw);
+    if (!value_str) {
+        printf("%s: Failed to process value string\n", TAG);
+        return ESP_ERR_NO_MEM;
+    }
+
+    // Get the device handle
+    esp_rmaker_device_t *device = esp_rmaker_node_get_device_by_name(esp_rmaker_get_node(), device_name);
+    if (!device) {
+        printf("%s: Device %s not found\n", TAG, device_name);
+        free(value_str);
+        return ESP_FAIL;
+    }
+
+    // Get the parameter handle
+    esp_rmaker_param_t *param = esp_rmaker_device_get_param_by_name(device, param_name);
+    if (!param) {
+        printf("%s: Parameter %s not found in device %s\n", TAG, param_name, device_name);
+        free(value_str);
+        return ESP_FAIL;
+    }
+
+    // Get current value to determine type
+    esp_rmaker_param_val_t *val = esp_rmaker_param_get_val(param);
+    if (!val) {
+        printf("%s: Failed to get parameter value\n", TAG);
+        free(value_str);
+        return ESP_FAIL;
+    }
+
+    // Update value based on type
+    esp_rmaker_param_val_t new_val;
+    new_val.type = val->type;
+
+    switch(val->type) {
+        case RMAKER_VAL_TYPE_BOOLEAN:
+            new_val.val.b = (strcmp(value_str, "true") == 0 || strcmp(value_str, "1") == 0);
+            break;
+        case RMAKER_VAL_TYPE_INTEGER:
+            new_val.val.i = atoi(value_str);
+            break;
+        case RMAKER_VAL_TYPE_FLOAT:
+            new_val.val.f = atof(value_str);
+            break;
+        case RMAKER_VAL_TYPE_STRING:
+            new_val.val.s = strdup(value_str);  // Create a copy to avoid lifetime issues
+            if (!new_val.val.s) {
+                printf("%s: Failed to allocate memory for string value\n", TAG);
+                free(value_str);
+                return ESP_FAIL;
+            }
+            break;
+        case RMAKER_VAL_TYPE_OBJECT:
+            new_val.val.s = strdup(value_str);  // JSON objects are stored as strings
+            if (!new_val.val.s) {
+                printf("%s: Failed to allocate memory for object value\n", TAG);
+                free(value_str);
+                return ESP_FAIL;
+            }
+            break;
+        case RMAKER_VAL_TYPE_ARRAY:
+            new_val.val.s = strdup(value_str);  // JSON arrays are stored as strings
+            if (!new_val.val.s) {
+                printf("%s: Failed to allocate memory for array value\n", TAG);
+                free(value_str);
+                return ESP_FAIL;
+            }
+            break;
+        default:
+            printf("%s: Unsupported value type\n", TAG);
+            free(value_str);
+            return ESP_FAIL;
+    }
+
+    /* Update the parameter value without invoking callback */
+    esp_err_t err = esp_rmaker_param_update_and_report(param, new_val);
+
+    /* Free allocated string memory if it was a string, object, or array type */
+    if ((val->type == RMAKER_VAL_TYPE_STRING || val->type == RMAKER_VAL_TYPE_OBJECT || val->type == RMAKER_VAL_TYPE_ARRAY) && new_val.val.s) {
+        free(new_val.val.s);
+    }
+
+    if (err != ESP_OK) {
+        printf("%s: Failed to update parameter value\n", TAG);
+        free(value_str);
+        return err;
+    }
+
+    printf("%s: Successfully updated %s.%s to %s (no callback)\n", TAG, device_name, param_name, value_str);
+
+    /* Free the processed value string */
+    free(value_str);
+    return ESP_OK;
+}
+
+static int get_param_handler(int argc, char** argv)
+{
+    if (argc != 3) {
+        printf("%s: Invalid Usage.\n", TAG);
+        printf("Usage: get-param <device_name> <param_name>\n");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const char *device_name = argv[1];
+    const char *param_name = argv[2];
+
+    // Get the device handle
+    esp_rmaker_device_t *device = esp_rmaker_node_get_device_by_name(esp_rmaker_get_node(), device_name);
+    if (!device) {
+        printf("%s: Device %s not found\n", TAG, device_name);
+        return ESP_FAIL;
+    }
+
+    // Get the parameter handle
+    esp_rmaker_param_t *param = esp_rmaker_device_get_param_by_name(device, param_name);
+    if (!param) {
+        printf("%s: Parameter %s not found in device %s\n", TAG, param_name, device_name);
+        return ESP_FAIL;
+    }
+
+    // Get the parameter value
+    esp_rmaker_param_val_t *val = esp_rmaker_param_get_val(param);
+    if (!val) {
+        printf("%s: Failed to get parameter value\n", TAG);
+        return ESP_FAIL;
+    }
+
+    // Print value based on type
+    switch(val->type) {
+        case RMAKER_VAL_TYPE_BOOLEAN:
+            printf("%s: %s.%s = %s\n", TAG, device_name, param_name, val->val.b ? "true" : "false");
+            break;
+        case RMAKER_VAL_TYPE_INTEGER:
+            printf("%s: %s.%s = %d\n", TAG, device_name, param_name, val->val.i);
+            break;
+        case RMAKER_VAL_TYPE_FLOAT:
+            printf("%s: %s.%s = %f\n", TAG, device_name, param_name, val->val.f);
+            break;
+        case RMAKER_VAL_TYPE_STRING:
+            printf("%s: %s.%s = %s\n", TAG, device_name, param_name, val->val.s);
+            break;
+        case RMAKER_VAL_TYPE_OBJECT:
+            printf("%s: %s.%s = %s\n", TAG, device_name, param_name, val->val.s);
+            break;
+        case RMAKER_VAL_TYPE_ARRAY:
+            printf("%s: %s.%s = %s\n", TAG, device_name, param_name, val->val.s);
+            break;
+        default:
+            printf("%s: Unsupported value type\n", TAG);
+            return ESP_FAIL;
+    }
+
+    return ESP_OK;
+}
+
+static void register_param_commands()
+{
+    const esp_console_cmd_t set_cmd = {
+        .command = "set-param",
+        .help = "Set device parameter value with callback. Usage: set-param <device_name> <param_name> <value>",
+        .func = &set_param_handler,
+    };
+    ESP_LOGI(TAG, "Registering command: %s", set_cmd.command);
+    esp_console_cmd_register(&set_cmd);
+
+    const esp_console_cmd_t update_cmd = {
+        .command = "update-param",
+        .help = "Update device parameter value without callback. Usage: update-param <device_name> <param_name> <value>",
+        .func = &update_param_handler,
+    };
+    ESP_LOGI(TAG, "Registering command: %s", update_cmd.command);
+    esp_console_cmd_register(&update_cmd);
+
+    const esp_console_cmd_t get_cmd = {
+        .command = "get-param",
+        .help = "Get device parameter value. Usage: get-param <device_name> <param_name>",
+        .func = &get_param_handler,
+    };
+    ESP_LOGI(TAG, "Registering command: %s", get_cmd.command);
+    esp_console_cmd_register(&get_cmd);
+}
+
+#endif /* CONFIG_ESP_RMAKER_CONSOLE_PARAM_CMDS_ENABLE */
+
+#ifdef CONFIG_ESP_RMAKER_CONSOLE_CHAL_RESP_CMDS_ENABLE
+
+static int chal_resp_enable_handler(int argc, char** argv)
+{
+    esp_err_t err = ESP_ERR_NOT_SUPPORTED;
+
+#ifdef CONFIG_ESP_RMAKER_ON_NETWORK_CHAL_RESP_ENABLE
+    if (esp_rmaker_on_network_chal_resp_is_running()) {
+        printf("%s: On-network challenge-response service already running\n", TAG);
+        return ESP_OK;
+    }
+    /* Get optional instance name argument */
+    const char *instance_name = NULL;
+    if (argc > 1) {
+        instance_name = argv[1];
+    }
+    printf("%s: Enabling on-network challenge-response service...\n", TAG);
+    esp_rmaker_on_network_chal_resp_config_t config = ESP_RMAKER_ON_NETWORK_CHAL_RESP_DEFAULT_CONFIG();
+    if (instance_name) {
+        config.mdns_instance_name = instance_name;
+        printf("%s: Using instance name: %s\n", TAG, instance_name);
+    }
+    err = esp_rmaker_on_network_chal_resp_start(&config);
+    if (err == ESP_OK) {
+        printf("%s: On-network challenge-response service enabled\n", TAG);
+    } else {
+        printf("%s: Failed to enable on-network challenge-response service: %s\n", TAG, esp_err_to_name(err));
+    }
+#elif defined(CONFIG_ESP_RMAKER_LOCAL_CTRL_CHAL_RESP_ENABLE)
+    if (!esp_rmaker_local_ctrl_service_started()) {
+        printf("%s: Local control service not started\n", TAG);
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* Get optional instance name argument */
+    const char *instance_name = NULL;
+    if (argc > 1) {
+        instance_name = argv[1];
+    }
+    printf("%s: Enabling challenge-response for local control...\n", TAG);
+    if (instance_name) {
+        printf("%s: Using instance name: %s\n", TAG, instance_name);
+    }
+    err = esp_rmaker_local_ctrl_enable_chal_resp(instance_name);
+    if (err == ESP_OK) {
+        printf("%s: Challenge-response enabled for local control\n", TAG);
+    } else {
+        printf("%s: Failed to enable challenge-response: %s\n", TAG, esp_err_to_name(err));
+    }
+#else
+    printf("%s: No challenge-response service configured\n", TAG);
+#endif
+
+    return err;
+}
+
+static int chal_resp_disable_handler(int argc, char** argv)
+{
+    esp_err_t err = ESP_ERR_NOT_SUPPORTED;
+
+#ifdef CONFIG_ESP_RMAKER_ON_NETWORK_CHAL_RESP_ENABLE
+    if (!esp_rmaker_on_network_chal_resp_is_running()) {
+        printf("%s: On-network challenge-response service not running\n", TAG);
+        return ESP_OK;
+    }
+    printf("%s: Disabling on-network challenge-response service...\n", TAG);
+    err = esp_rmaker_on_network_chal_resp_stop();
+    if (err == ESP_OK) {
+        printf("%s: On-network challenge-response service disabled\n", TAG);
+    } else {
+        printf("%s: Failed to disable service: %s\n", TAG, esp_err_to_name(err));
+    }
+#elif defined(CONFIG_ESP_RMAKER_LOCAL_CTRL_CHAL_RESP_ENABLE)
+    if (!esp_rmaker_local_ctrl_service_started()) {
+        printf("%s: Local control service not started\n", TAG);
+        return ESP_ERR_INVALID_STATE;
+    }
+    printf("%s: Disabling challenge-response for local control...\n", TAG);
+    err = esp_rmaker_local_ctrl_disable_chal_resp();
+    if (err == ESP_OK) {
+        printf("%s: Challenge-response disabled for local control\n", TAG);
+    } else {
+        printf("%s: Failed to disable challenge-response: %s\n", TAG, esp_err_to_name(err));
+    }
+#else
+    printf("%s: No challenge-response service configured\n", TAG);
+#endif
+
+    return err;
+}
+
+static void register_chal_resp_commands(void)
+{
+    const esp_console_cmd_t enable_cmd = {
+        .command = "chal-resp-enable",
+        .help = "Enable challenge-response service. Usage: chal-resp-enable [instance_name]",
+        .func = &chal_resp_enable_handler,
+    };
+    ESP_LOGI(TAG, "Registering command: %s", enable_cmd.command);
+    esp_console_cmd_register(&enable_cmd);
+
+    const esp_console_cmd_t disable_cmd = {
+        .command = "chal-resp-disable",
+        .help = "Disable challenge-response service",
+        .func = &chal_resp_disable_handler,
+    };
+    ESP_LOGI(TAG, "Registering command: %s", disable_cmd.command);
+    esp_console_cmd_register(&disable_cmd);
+}
+
+#endif /* CONFIG_ESP_RMAKER_CONSOLE_CHAL_RESP_CMDS_ENABLE */
+
+static int clear_claim_data_handler(int argc, char** argv)
+{
+    const char *partition_name = "fctry";
+#ifdef CONFIG_ESP_RMAKER_FACTORY_PARTITION_NAME
+    partition_name = CONFIG_ESP_RMAKER_FACTORY_PARTITION_NAME;
+#endif
+
+    printf("%s: Erasing fctry partition (%s)...\n", TAG, partition_name);
+
+    const esp_partition_t *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
+                                                                ESP_PARTITION_SUBTYPE_DATA_NVS,
+                                                                partition_name);
+    if (!partition) {
+        printf("%s: Failed to find partition '%s'\n", TAG, partition_name);
+        return ESP_FAIL;
+    }
+
+    esp_err_t err = esp_partition_erase_range(partition, 0, partition->size);
+    if (err != ESP_OK) {
+        printf("%s: Failed to erase partition '%s'. Error: %d\n", TAG, partition_name, err);
+        return err;
+    }
+
+    printf("%s: Successfully erased fctry partition (%s). Rebooting...\n", TAG, partition_name);
+    esp_rmaker_reboot(2);
+    return ESP_OK;
+}
+
+static void register_clear_claim_data()
+{
+    const esp_console_cmd_t cmd = {
+        .command = "clear-claim-data",
+        .help = "Erase the fctry NVS partition (clears claim data)",
+        .func = &clear_claim_data_handler,
+    };
+    ESP_LOGI(TAG, "Registering command: %s", cmd.command);
+    esp_console_cmd_register(&cmd);
+}
+
+void esp_rmaker_register_commands()
+{
     register_user_node_mapping();
     register_get_node_id();
     register_wifi_prov();
-    register_time_commands();
+#ifdef CONFIG_ESP_RMAKER_CMD_RESP_ENABLE
     register_cmd_resp_command();
+#endif
+    register_sign_data_command();
+    register_clear_claim_data();
+#ifdef CONFIG_ESP_RMAKER_CONSOLE_PARAM_CMDS_ENABLE
+    register_param_commands();
+#endif
+#ifdef CONFIG_ESP_RMAKER_CONSOLE_CHAL_RESP_CMDS_ENABLE
+    register_chal_resp_commands();
+#endif
 }
