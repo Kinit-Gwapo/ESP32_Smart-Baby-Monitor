@@ -51,5 +51,15 @@ namespace app
         static void detectTask(void *arg);
         static void actionTask(void *arg);
         static afe_config_t defaultAfeConfig();
+
+    public:
+        void init(std::function<void(bool)> f)
+        {
+            m_crying_fn = f;
+            m_crying = false;
+
+            m_audio_buffer = new float[AUDIO_BUFFER_SIZE];
+            m_features = new float[AUDIO_BUFFER_SIZE];
+        }
     }
 }
