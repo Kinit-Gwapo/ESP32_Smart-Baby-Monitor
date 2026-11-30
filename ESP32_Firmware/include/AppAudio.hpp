@@ -36,5 +36,20 @@ namespace app
         static constexpr int ACTION_TASK_BUFF_SIZE{4 * 1024};
         inline static uint8_t *m_action_task_buffer;
         inline static StaticTask_t m_action_task_data;
+
+        static constexpr int FEED_TASK_BUFF_SIZE{8 * 1024};
+        inline static uint8_t m_feed_task_buffer[FEED_TASK_BUFFER_SIZE];
+        inline static StaticTask_t m_feed_task_data;
+
+        esp_afe_sr_iface_t *m_afe_handle{nullptr};
+        esp_afe_sr_data_t *m_afe_data{nullptr};
+
+        std::function<void(bool)> m_crying_fn;
+        bool m_crying;
+
+        static void feedTask(void *arg);
+        static void detectTask(void *arg);
+        static void actionTask(void *arg);
+        static afe_config_t defaultAfeConfig();
     }
 }
