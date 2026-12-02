@@ -77,4 +77,19 @@ namespace app
             xTaskCreateStaticPinnedToCore(actionTask, "action", ACTION_TASK_BUFF_SIZE, this, 5, m_action_task_buffer, &m_action_task_data, 1);
         }
     };
+
+    void AppAudio::feedTask(void *arg)
+    {
+        AppAudio *obj{static_cast<AppAudio *>(arg)};
+
+        int audio_chunksize = obj->m_afe_handle->get_feed_chunksize(obj->m_afe_data);
+        int feed_channel = esp_get_feed_channel();
+        int16_t *i2s_buff = new int16_t[audio_chunksize * feed_channel];
+
+        while (true)
+        {
+            esp_get_feed_data(false, i2s_buff, audio_chunksize * sizeof(int16_t) * feed_channel);
+            obj->m_afe_handle->feed(obj->m_afe_data, i2s_buff);
+        }
+    }
 }
