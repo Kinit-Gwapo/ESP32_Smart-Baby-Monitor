@@ -63,6 +63,11 @@ namespace app
 
             m_detect_task_buffer = new uint8_t[DETECT_TASK_BUFF_SIZE];
             m_action_task_buffer = new uint8_t[ACTION_TASK_BUFF_SIZE];
+
+            esp_board_init(AUDIO_HAL_16K_SAMPLES, 1, 16);
+            m_afe_handle = const_cast<esp_afe_sr_iface_t *>(&ESP_AFE_VC_HANDLE);
+            afe_config_t afe_config = defaultAfeConfig();
+            m_afe_data = m_afe_handle->create_from_config(&afe_config);
         }
     }
 }
