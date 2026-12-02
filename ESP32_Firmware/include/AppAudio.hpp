@@ -60,6 +60,9 @@ namespace app
 
             m_audio_buffer = new float[AUDIO_BUFFER_SIZE];
             m_features = new float[AUDIO_BUFFER_SIZE];
+
+            m_detect_task_buffer = new uint8_t[DETECT_TASK_BUFF_SIZE];
+            m_action_task_buffer = new uint8_t[ACTION_TASK_BUFF_SIZE];
         }
     }
 }
