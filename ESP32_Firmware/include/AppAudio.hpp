@@ -128,5 +128,25 @@ namespace app
             memcpy(out_ptr, obj->m_features + offset, length * sizeof(float));
             return 0;
         };
+
+        while (true)
+        {
+            signal_t features_signal = {get_data_fn, AUDIO_BUFFER_SIZE};
+            int result_idx = NOISE_IDX;
+
+            {
+                std::lock_guard<std::mutex> guard(obj->m_features_mutex);
+                if (run_classifier(&features_signal, &result) == EI_IMPULSE_OK)
+                {
+                    for (uint16_t i = 0; i < EI_CLASSIFIER_LABEL_COUNT; ++i)
+                    {
+                        if (result.classification[i].value > result.classification[result_idx].value)
+                        {
+                            result_idx = i;
+                        }
+                    }
+                }
+            }
+        }
     }
 }
