@@ -117,4 +117,16 @@ namespace app
             }
         }
     }
+
+    void AppAudio::actionTask(void *arg)
+    {
+        AppAudio *obj = static_cast<AppAudio *>(arg);
+        ei_impulse_result_t result = {nullptr};
+
+        auto get_data_fn = [&obj](size_t offset, size_t length, float *out_ptr) -> int
+        {
+            memcpy(out_ptr, obj->m_features + offset, length * sizeof(float));
+            return 0;
+        };
+    }
 }
