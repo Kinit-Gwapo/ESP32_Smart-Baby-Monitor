@@ -80,7 +80,7 @@ namespace app
 
     void AppAudio::feedTask(void *arg)
     {
-        AppAudio *obj{static_cast<AppAudio *>(arg)};
+        AppAudio *obj = static_cast<AppAudio *>(arg);
 
         int audio_chunksize = obj->m_afe_handle->get_feed_chunksize(obj->m_afe_data);
         int feed_channel = esp_get_feed_channel();
@@ -95,7 +95,7 @@ namespace app
 
     void AppAudio::detectTask(void *arg)
     {
-        AppAudio *obj{static_cast<AppAudio *>(arg)};
+        AppAudio *obj = static_cast<AppAudio *>(arg);
         int afe_chunksize{obj->m_afe_handle->get_fetch_chunksize(obj->m_afe_data)};
 
         while (true)
