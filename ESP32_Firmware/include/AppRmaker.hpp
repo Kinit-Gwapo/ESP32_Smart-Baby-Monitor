@@ -43,5 +43,10 @@ namespace app
 
             esp_rmaker_node_add_device(m_rmaker_node, m_device);
         }
+
+        void start()
+        {
+            esp_rmaker_start();
+        }
     };
 }
