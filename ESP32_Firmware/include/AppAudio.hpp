@@ -20,29 +20,29 @@ namespace app
     class AppAudio
     {
     private:
-        static constexpr int CRYING_IDX{0};
-        static constexpr int NOISE_IDX{0};
+        static constexpr int CRYING_IDX = 0;
+        static constexpr int NOISE_IDX = 0;
 
-        static constexpr int AUDIO_BUFFER_SIZE{16000};
+        static constexpr int AUDIO_BUFFER_SIZE = 16000;
         float *m_audio_buffer;
         float *m_features;
-        int m_audio_buffer_ptr{0};
+        int m_audio_buffer_ptr = 0;
         std::mutex m_features_mutex;
 
-        static constexpr int DETECT_TASK_BUFF_SIZE{4 * 1024};
+        static constexpr int DETECT_TASK_BUFF_SIZE = 4 * 1024;
         inline static uint8_t *m_detect_task_buffer;
         inline static StaticTask_t m_detect_task_data;
 
-        static constexpr int ACTION_TASK_BUFF_SIZE{4 * 1024};
+        static constexpr int ACTION_TASK_BUFF_SIZE = 4 * 1024;
         inline static uint8_t *m_action_task_buffer;
         inline static StaticTask_t m_action_task_data;
 
-        static constexpr int FEED_TASK_BUFF_SIZE{8 * 1024};
-        inline static uint8_t m_feed_task_buffer[FEED_TASK_BUFFER_SIZE];
+        static constexpr int FEED_TASK_BUFF_SIZE = 8 * 1024;
+        inline static uint8_t m_feed_task_buffer[FEED_TASK_BUFF_SIZE];
         inline static StaticTask_t m_feed_task_data;
 
-        esp_afe_sr_iface_t *m_afe_handle{nullptr};
-        esp_afe_sr_data_t *m_afe_data{nullptr};
+        esp_afe_sr_iface_t *m_afe_handle = nullptr;
+        esp_afe_sr_data_t *m_afe_data = nullptr;
 
         std::function<void(bool)> m_crying_fn;
         bool m_crying;
@@ -72,7 +72,7 @@ namespace app
 
         void start()
         {
-            xTaskCreateStaticPinnedToCore(feedTask, "feed", FEED_TASK_BUFFER_SIZE, this, 5, m_feed_task_buffer, &m_feed_task_data, 0);
+            xTaskCreateStaticPinnedToCore(feedTask, "feed", FEED_TASK_BUFF_SIZE this, 5, m_feed_task_buffer, &m_feed_task_data, 0);
             xTaskCreateStaticPinnedToCore(detectTask, "detect", DETECT_TASK_BUFF_SIZE, this, 5, m_detect_task_buffer, &m_detect_task_data, 1);
             xTaskCreateStaticPinnedToCore(actionTask, "action", ACTION_TASK_BUFF_SIZE, this, 5, m_action_task_buffer, &m_action_task_data, 1);
         }
@@ -96,7 +96,7 @@ namespace app
     void AppAudio::detectTask(void *arg)
     {
         AppAudio *obj = static_cast<AppAudio *>(arg);
-        int afe_chunksize{obj->m_afe_handle->get_fetch_chunksize(obj->m_afe_data)};
+        int afe_chunksize = obj->m_afe_handle->get_fetch_chunksize(obj->m_afe_data);
 
         while (true)
         {
