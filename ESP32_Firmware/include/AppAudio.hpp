@@ -147,6 +147,28 @@ namespace app
                     }
                 }
             }
+
+            switch (result_idx)
+            {
+            case CRYING_IDX:
+                if (!obj->m_crying)
+                {
+                    obj->m_crying_fn(true);
+                    obj->m_crying = true;
+                }
+                break;
+            case NOISE_IDX:
+                if (obj->m_crying)
+                {
+                    obj->m_crying_fn(false);
+                    obj->m_crying = false;
+                }
+                break;
+            default:
+                break;
+            }
+
+            vTaskDelay(pdMS_TO_TICKS(1000));
         }
     }
 }
