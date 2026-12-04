@@ -27,6 +27,11 @@ namespace app
         esp_rmaker_param_t *m_cry_param;
 
     public:
-
+        void init()
+        {
+            esp_rmaker_time_set_timezone(CONFIG_ESP_RMAKER_DEF_TIMEZONE);
+            esp_rmaker_config_t rainmaker_cfg = {.enable_time_sync = true,};
+            m_rmaker_node = esp_rmaker_node_init(&rainmaker_cfg, "Baby node", "esp.node.sensor");
+        }
     };
 }
