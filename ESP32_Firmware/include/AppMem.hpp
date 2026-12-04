@@ -27,5 +27,10 @@ namespace app
             ESP_ERROR_CHECK(esp_timer_create(&periodic_timer_args, &m_periodic_timer));
             ESP_ERROR_CHECK(esp_timer_start_periodic(m_periodic_timer, 5000000u));
         }
+
+        void print(void)
+        {
+            periodic_timer_callback(nullptr);
+        }
     };
 }
