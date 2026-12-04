@@ -35,6 +35,13 @@ namespace app
 
             m_device = esp_rmaker_device_create("Cry sensor", "esp.device.sensor", (void *)this);
             esp_rmaker_device_add_param(m_device, esp_rmaker_name_param_create(ESP_RMAKER_DEF_NAME_PARAM, "Cry sensor"));
+
+            m_cry_param = esp_rmaker_param_create("Baby crying", "esp.param.toggle", esp_rmaker_bool(false), PROP_FLAG_READ);
+            esp_rmaker_param_add_ui_type(m_cry_param, ESP_RMAKER_UI_TOGGLE);
+            esp_rmaker_device_add_param(m_device, m_cry_param);
+            esp_rmaker_device_assign_primary_param(m_device, m_cry_param);
+
+            esp_rmaker_node_add_device(m_rmaker_node, m_device);
         }
     };
 }
