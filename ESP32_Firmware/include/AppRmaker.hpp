@@ -48,5 +48,14 @@ namespace app
         {
             esp_rmaker_start();
         }
+
+        void update(bool state)
+        {
+            esp_rmaker_param_update_and_report(m_cry_param, esp_rmaker_bool(state));
+            if (state)
+            {
+                esp_rmaker_raise_alert("crying");
+            }
+        }
     };
 }
