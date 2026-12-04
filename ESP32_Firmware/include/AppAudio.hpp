@@ -92,4 +92,29 @@ namespace app
             obj->m_afe_handle->feed(obj->m_afe_data, i2s_buff);
         }
     }
+
+    void AppAudio::detectTask(void *arg)
+    {
+        AppAudio *obj{static_cast<AppAudio *>(arg)};
+        int afe_chunksize{obj->m_afe_handle->get_fetch_chunksize(obj->m_afe_data)};
+
+        while (true)
+        {
+            afe_fetch_result_t *res = obj->m_afe_handle->fetch(obj->m_afe_data);
+            if (res == nullptr || res->ret_value == ESP_FAIL) continue;
+
+            for (int i = 0; i < afe_chunksize; ++i)
+            {
+                obj->m_audio_buffer_ptr %= AUDIO_BUFFER_SIZE;
+                obj->m_audio_buffer[obj->m_audio_buffer_ptr++] = res->data[i];
+            }
+            {
+                std::lock_guard<std::mutex> guard(obj->m_features_mutex);
+                for (int i = 0; i < AUDIO_BUFFER_SIZE; ++i)
+                {
+                    obj->m_features[i] = obj->m_audio_buffer[(obj->m_audio_buffer_ptr + i) %AUDIO_BUFFER_SIZE];
+                }
+            }
+        }
+    }
 }
