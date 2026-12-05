@@ -402,6 +402,13 @@ dependencies:
       path: components/sr_ringbuf
       type: git
     version: 97885d425d951b41a50747e2c33743d0e233a3e3
+  thewesdev/inmp441:
+    component_hash: cc0abc80f92789bad0671bc2740a3a50c28bc1c3071833499a0045ad797fa043
+    dependencies: []
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 0.0.3
 direct_dependencies:
 - espressif/esp-sr
 - espressif/esp_codec_dev
@@ -410,6 +417,7 @@ direct_dependencies:
 - hardware_driver
 - idf
 - sr_ringbuf
-manifest_hash: d7bd4a5e05ed50d5ce9dab1c5699b83f8fc8e5d392bd0c0889e64a9d873a9c62
+- thewesdev/inmp441
+manifest_hash: 8356484a92c25440b14852f903ac86483786de2496c6c01972e082debad6671e
 target: esp32s3
 version: 3.0.0
