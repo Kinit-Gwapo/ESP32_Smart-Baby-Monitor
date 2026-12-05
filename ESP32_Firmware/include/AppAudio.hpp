@@ -72,7 +72,7 @@ namespace app
 
         void start()
         {
-            xTaskCreateStaticPinnedToCore(feedTask, "feed", FEED_TASK_BUFF_SIZE this, 5, m_feed_task_buffer, &m_feed_task_data, 0);
+            xTaskCreateStaticPinnedToCore(feedTask, "feed", FEED_TASK_BUFF_SIZE, this, 5, m_feed_task_buffer, &m_feed_task_data, 0);
             xTaskCreateStaticPinnedToCore(detectTask, "detect", DETECT_TASK_BUFF_SIZE, this, 5, m_detect_task_buffer, &m_detect_task_data, 1);
             xTaskCreateStaticPinnedToCore(actionTask, "action", ACTION_TASK_BUFF_SIZE, this, 5, m_action_task_buffer, &m_action_task_data, 1);
         }
