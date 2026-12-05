@@ -16,3 +16,5 @@ dependencies:
     git: https://github.com/espressif/esp-skainet.git
     path: components/sr_ringbuf
     version: master
+
+  espressif/qrcode: "^0.2.0"
