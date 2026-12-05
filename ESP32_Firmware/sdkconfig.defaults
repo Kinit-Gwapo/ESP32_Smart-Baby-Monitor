@@ -1,6 +1,11 @@
-# Flash
+# Flash - ESP32-S3 N16R8 (Quad SPI flash, 16 MB)
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
-CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASHFREQ_40M=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+# Do not use Octal mode for the flash chip; Octal is for PSRAM here.
+# CONFIG_ESPTOOLPY_OCT_FLASH is not set
+# Use the configured QIO mode instead of automatic interface detection.
+# CONFIG_ESPTOOLPY_FLASH_MODE_AUTO_DETECT is not set
 
 # PSRAM - ESP32-S3 N16R8
 CONFIG_SPIRAM=y
