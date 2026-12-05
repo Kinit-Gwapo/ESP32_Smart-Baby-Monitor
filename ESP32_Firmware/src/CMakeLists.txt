@@ -64,6 +64,7 @@ idf_component_register(
         espressif__esp-sr
         espressif__esp_codec_dev
         espressif__esp-dsp
+        espressif__rmaker_app_network
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE EI_CLASSIFIER_TFLITE_ENABLE_ESP_NN=1)

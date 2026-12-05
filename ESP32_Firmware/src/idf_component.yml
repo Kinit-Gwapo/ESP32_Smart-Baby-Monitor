@@ -14,3 +14,4 @@ dependencies:
     version: master
   espressif/qrcode: "^0.2.0"
   thewesdev/inmp441: "^0.0.3"
+  espressif/rmaker_app_network: "^1.5.1"
