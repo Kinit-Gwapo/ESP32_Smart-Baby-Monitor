@@ -11,8 +11,9 @@
 
 #include "dl_lib_coefgetter_if.h"
 #include "edge-impulse-sdk/classifier/ei_run_classifier.h"
+#include "esp_afe_config.h"
+#include "esp_afe_sr_iface.h"
 #include "esp_afe_sr_models.h"
-#include "esp_board_init.h"
 #include "model_path.h"
 
 namespace app
@@ -21,7 +22,7 @@ namespace app
     {
     private:
         static constexpr int CRYING_IDX = 0;
-        static constexpr int NOISE_IDX = 0;
+        static constexpr int NOISE_IDX = 1;
 
         static constexpr int AUDIO_BUFFER_SIZE = 16000;
         float *m_audio_buffer;
@@ -41,8 +42,10 @@ namespace app
         inline static uint8_t m_feed_task_buffer[FEED_TASK_BUFF_SIZE];
         inline static StaticTask_t m_feed_task_data;
 
-        esp_afe_sr_iface_t *m_afe_handle = nullptr;
+        const esp_afe_sr_iface_t *m_afe_handle = nullptr;
         esp_afe_sr_data_t *m_afe_data = nullptr;
+
+        srmodel_list_t *m_models = nullptr;
 
         std::function<void(bool)> m_crying_fn;
         bool m_crying;
@@ -50,24 +53,65 @@ namespace app
         static void feedTask(void *arg);
         static void detectTask(void *arg);
         static void actionTask(void *arg);
-        static afe_config_t defaultAfeConfig();
 
     public:
-        void init(std::function<void(bool)> f)
+        bool init(std::function<void(bool)> f)
         {
             m_crying_fn = f;
             m_crying = false;
 
-            m_audio_buffer = new float[AUDIO_BUFFER_SIZE];
-            m_features = new float[AUDIO_BUFFER_SIZE];
+            m_audio_buffer = new float[AUDIO_BUFFER_SIZE]();
+            m_features = new float[AUDIO_BUFFER_SIZE]();
 
             m_detect_task_buffer = new uint8_t[DETECT_TASK_BUFF_SIZE];
             m_action_task_buffer = new uint8_t[ACTION_TASK_BUFF_SIZE];
 
-            esp_board_init(AUDIO_HAL_16K_SAMPLES, 1, 16);
-            m_afe_handle = const_cast<esp_afe_sr_iface_t *>(&ESP_AFE_VC_HANDLE);
-            afe_config_t afe_config = defaultAfeConfig();
-            m_afe_data = m_afe_handle->create_from_config(&afe_config);
+            if (m_audio_buffer == nullptr ||
+                m_features == nullptr ||
+                m_detect_task_buffer == nullptr ||
+                m_action_task_buffer == nullptr)
+            {
+                return false;
+            }
+
+            m_models = esp_srmodel_init("model");
+
+            if (m_models == nullptr)
+            {
+                return false;
+            }
+
+            afe_config_t *afe_config = afe_config_init(
+                "M",
+                m_models,
+                AFE_TYPE_VC,
+                AFE_MODE_LOW_COST
+            );
+
+            if (afe_config == nullptr)
+            {
+                return false;
+            }
+
+            m_afe_handle = esp_afe_handle_from_config(afe_config);
+
+            if (m_afe_handle == nullptr)
+            {
+                afe_config_free(afe_config);
+                return false;
+            }
+
+            m_afe_data = m_afe_handle->create_from_config(afe_config);
+
+            afe_config_free(afe_config);
+
+            if (m_afe_data == nullptr)
+            {
+                m_afe_handle = nullptr;
+                return false;
+            }
+
+            return true;
         }
 
         void start()
@@ -170,28 +214,5 @@ namespace app
 
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
-    }
-
-    void AppAudio::defaultAfeConfig()
-    {
-    return {
-        .aec_init = false,
-        .se_init = true,
-        .vad_init = false,
-        .wakenet_init = false,
-        .voice_communication_init = true,
-        .voice_communication_agc_init = false,
-        .voice_communication_agc_gain = 15,
-        .vad_mode = VAD_MODE_3,
-        .wakenet_model_name = nullptr,
-        .wakenet_mode = DET_MODE_2CH_90,
-        .afe_mode = SR_MODE_LOW_COST,
-        .afe_perferred_core = 0,
-        .afe_perferred_priority = 5,
-        .afe_ringbuf_size = 50,
-        .memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM,
-        .agc_mode = AFE_MN_PEAK_AGC_MODE_2,
-        .pcm_config = {3, 2, 1, 16000},
-        .debug_init = false,
     }
 }
