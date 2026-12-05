@@ -57,6 +57,16 @@ dependencies:
     - esp32s3
     - esp32s31
     version: 3.3.13
+  espressif/esp-dsp:
+    component_hash: ed9ac175b14e0414399a2b33c525579414b5bad19a2a67b12ea212def96f9a98
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.8.2
   espressif/esp-sr:
     component_hash: 31c301aa50346158c85271b149a6c7473dfdf3edaa0958968f9cdfe06d4dcd45
     dependencies:
@@ -410,6 +420,7 @@ dependencies:
       type: service
     version: 0.0.3
 direct_dependencies:
+- espressif/esp-dsp
 - espressif/esp-sr
 - espressif/esp_codec_dev
 - espressif/esp_rainmaker
@@ -418,6 +429,6 @@ direct_dependencies:
 - idf
 - sr_ringbuf
 - thewesdev/inmp441
-manifest_hash: 8356484a92c25440b14852f903ac86483786de2496c6c01972e082debad6671e
+manifest_hash: eb9cd0080e84cd8f1eb6d0164c38c288ab9385fdbc57936aecba861f2d29ee66
 target: esp32s3
 version: 3.0.0

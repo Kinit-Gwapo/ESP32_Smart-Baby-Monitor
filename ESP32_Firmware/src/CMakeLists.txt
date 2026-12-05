@@ -29,7 +29,8 @@ foreach(skip IN ITEMS
     "/tensorflow/lite/kernels/custom/tree_ensemble_classifier.cc"
     "/ESP-NN/test_app/"
     "/ESP-NN/tests/"
-    "/ESP-NN/src/common/esp_nn_multiply_by_quantized_mult_esp32s3.S")
+    "/ESP-NN/src/common/esp_nn_multiply_by_quantized_mult_esp32s3.S"
+    "/porting/espressif/esp-dsp/.*")
     list(FILTER ei_sources EXCLUDE REGEX "${skip}")
 endforeach()
 list(REMOVE_DUPLICATES ei_sources)
@@ -55,7 +56,6 @@ idf_component_register(
         "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/include"
         "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/src/common"
         "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/tests/include"
-        "${EDGE_IMPULSE_DIR}/porting/espressif/esp-dsp/modules/common/include"
 
     REQUIRES
         esp_hal_lcd
@@ -63,6 +63,7 @@ idf_component_register(
         sr_ringbuf
         espressif__esp-sr
         espressif__esp_codec_dev
+        espressif__esp-dsp
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE EI_CLASSIFIER_TFLITE_ENABLE_ESP_NN=1)

@@ -3897,6 +3897,35 @@ CONFIG_PIX_CVT_YUV_TO_YUV_SUPPORT=y
 # end of ESP-DL Configuration
 
 #
+# DSP Library
+#
+# default:
+CONFIG_DSP_OPTIMIZATIONS_SUPPORTED=y
+# default:
+# CONFIG_DSP_ANSI is not set
+# default:
+CONFIG_DSP_OPTIMIZED=y
+# default:
+CONFIG_DSP_OPTIMIZATION=1
+# default:
+# CONFIG_DSP_MAX_FFT_SIZE_512 is not set
+# default:
+# CONFIG_DSP_MAX_FFT_SIZE_1024 is not set
+# default:
+# CONFIG_DSP_MAX_FFT_SIZE_2048 is not set
+# default:
+CONFIG_DSP_MAX_FFT_SIZE_4096=y
+# default:
+# CONFIG_DSP_MAX_FFT_SIZE_8192 is not set
+# default:
+# CONFIG_DSP_MAX_FFT_SIZE_16384 is not set
+# default:
+# CONFIG_DSP_MAX_FFT_SIZE_32768 is not set
+# default:
+CONFIG_DSP_MAX_FFT_SIZE=4096
+# end of DSP Library
+
+#
 # Audio Codec Device Configuration
 #
 # default:
@@ -4162,6 +4191,27 @@ CONFIG_ESP_RMAKER_WORK_QUEUE_TASK_PRIORITY=5
 # default:
 # CONFIG_ESP_RMAKER_WORK_QUEUE_PREFER_EXT_RAM is not set
 # end of ESP RainMaker Work Queue (defaults)
+
+#
+# INMP441
+#
+# default:
+CONFIG_INMP441_SAMPLE_RATE=16000
+# default:
+CONFIG_INMP441_BLOCK_SIZE=512
+# default:
+CONFIG_INMP441_QUEUE_LENGTH=4
+# default:
+CONFIG_INMP441_I2S_CHANNEL=0
+# default:
+CONFIG_INMP441_SCK_PIN=47
+# default:
+CONFIG_INMP441_SD_PIN=48
+# default:
+CONFIG_INMP441_WS_PIN=45
+# default:
+CONFIG_INMP441_LR_PIN=46
+# end of INMP441
 # end of Component config
 
 # CONFIG_IDF_EXPERIMENTAL_FEATURES is not set
