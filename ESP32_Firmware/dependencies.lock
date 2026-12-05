@@ -184,7 +184,7 @@ dependencies:
       type: service
     version: 1.3.3
   espressif/esp_secure_cert_mgr:
-    component_hash: 0b83e150f48d6839f0a0a8753850be55a51cc298cfca7658f21d355d5f41dd67
+    component_hash: fbd4c1b2bd6e6ad0aff2c098912c1939659cc0602cb580cdf250da9171ddb6d5
     dependencies:
     - name: idf
       require: private
@@ -192,7 +192,7 @@ dependencies:
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 2.9.3
+    version: 2.9.4
   espressif/jsmn:
     component_hash: 9b2f6ba1e0fdac1a25e8f1b5a03bfbc8069b43980c62bba225d521ee6cefc6d0
     dependencies:
@@ -257,6 +257,13 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 1.4.0
+  espressif/qrcode:
+    component_hash: 31e70991ce22f28d73a4386417fc9c0993f61e1aab1832474fd9e3db8da9dcbd
+    dependencies: []
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 0.2.0
   espressif/rmaker_cmd_resp:
     component_hash: 343ccd5d3a2789ecb241f9de5ac7f67fc39db126c1af139116a20c9a6e3669f3
     dependencies:
@@ -399,9 +406,10 @@ direct_dependencies:
 - espressif/esp-sr
 - espressif/esp_codec_dev
 - espressif/esp_rainmaker
+- espressif/qrcode
 - hardware_driver
 - idf
 - sr_ringbuf
-manifest_hash: 726ed464319baba4ce68fa8fca5452b485117b9ec0e159203253a60387a5b981
+manifest_hash: d7bd4a5e05ed50d5ce9dab1c5699b83f8fc8e5d392bd0c0889e64a9d873a9c62
 target: esp32s3
 version: 3.0.0
