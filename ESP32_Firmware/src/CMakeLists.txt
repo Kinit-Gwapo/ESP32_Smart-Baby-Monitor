@@ -55,6 +55,7 @@ idf_component_register(
         "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/include"
         "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/src/common"
         "${EDGE_IMPULSE_DIR}/porting/espressif/ESP-NN/tests/include"
+        "${EDGE_IMPULSE_DIR}/porting/espressif/esp-dsp/modules/common/include"
 
     REQUIRES
         esp_hal_lcd
