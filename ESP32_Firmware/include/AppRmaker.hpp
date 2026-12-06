@@ -42,6 +42,15 @@ namespace app
             esp_rmaker_device_assign_primary_param(m_device, m_cry_param);
 
             esp_rmaker_node_add_device(m_rmaker_node, m_device);
+
+            esp_rmaker_system_serv_config_t system_config = {
+                .flags = SYSTEM_SERV_FLAG_WIFI_RESET,
+                .reboot_seconds = 2,
+                .reset_seconds = 2,
+                .reset_reboot_seconds = 2
+            };
+
+            ESP_ERROR_CHECK(esp_rmaker_system_service_enable(&system_config));
         }
 
         void start()
