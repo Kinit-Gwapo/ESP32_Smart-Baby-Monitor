@@ -1,3 +1,8 @@
+# Circuit Diagram
+<div align="center">
+<img width="487" height="810" alt="Circuit Diagram" src="https://github.com/user-attachments/assets/7665e614-f60e-4428-abf9-f31ae09f1a03" />
+</div>
+
 # References:
 - https://github.com/edgeimpulse/inferencing-sdk-cpp
 - https://github.com/espressif/esp-rainmaker
