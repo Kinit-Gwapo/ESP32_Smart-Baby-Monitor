@@ -6,3 +6,4 @@
 - https://github.com/FreeRTOS/iot-reference-esp32/tree/main/main/networking/wifi
 - https://components.espressif.com/components/espressif/qrcode?language=en
 - https://components.espressif.com/components/thewesdev/inmp441?language=en
+- https://components101.com/modules/inmp441-mems-omnidirectional-microphone
