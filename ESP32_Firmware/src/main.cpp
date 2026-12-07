@@ -16,12 +16,21 @@ extern "C" void app_main(void)
     app_mem.print();
     app_driver.init();
     app_rmaker.init();
-    app_audio.init([](bool crying) { app_rmaker.update(crying); });
 
+    const bool audio_ready = app_audio.init([](bool crying) { app_rmaker.update(crying); });
+    
     app_mem.print();
     app_rmaker.start();
     app_driver.start();
-    app_audio.start();
+
+    if (audio_ready)
+    {
+        app_audio.start();
+    }
+    else
+    {
+        ESP_LOGE("app_main", "Audio initialization failed; audio tasks will not start.");
+    }
 
     app_mem.monitor();
 }
